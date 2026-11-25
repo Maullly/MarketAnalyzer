@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="pl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}MarketAnalyzer{% endblock %}</title>
+    {% if plotly_js_url %}<script src="{{ plotly_js_url }}" charset="utf-8"></script>{% endif %}
+    <style>
+        :root {
+            color-scheme: light;
+            --page: #f9f9f9;
+            --surface: #ffffff;
+            --text-primary: #191919;
+            --text-secondary: #666666;
+            --border: rgba(11, 11, 11, 0.10);
+            --grid: #e7e7e7;
+            --accent: #257de0;
+            --delta-up: #006c10;
+            --delta-down: #c42b2c;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; background: var(--page); color: var(--text-primary);
+            font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        }
+        header { background: var(--surface); border-bottom: 1px solid var(--border); }
+        .wrap { max-width: 1200px; margin: 0 auto; padding: 0 16px; }
+        header .wrap { display: flex; align-items: center; gap: 24px; height: 56px; }
+        header a { color: var(--text-primary); text-decoration: none; font-weight: 600; }
+        main { padding: 24px 0 48px; }
+        h1 { font-size: 24px; margin: 0 0 4px; }
+        h2 { font-size: 16px; margin: 0 0 12px; }
+        .subtitle { color: var(--text-secondary); margin: 0 0 20px; }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+        .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+        .filters a {
+            padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+            color: var(--text-primary); text-decoration: none; font-size: 14px;
+        }
+        .filters a[aria-current="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+        .table-scroll { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { padding: 8px 10px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; }
+        th { color: var(--text-secondary); font-weight: 500; }
+        th:first-child, td:first-child { text-align: left; }
+        td { font-variant-numeric: tabular-nums; }
+        td a { color: var(--text-primary); font-weight: 600; text-decoration: none; }
+        td a:hover { text-decoration: underline; }
+        .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; }
+        .muted { color: var(--text-secondary); font-weight: 400; }
+        .delta.up { color: var(--delta-up); }
+        .delta.down { color: var(--delta-down); }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+        .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+        .stat .label { color: var(--text-secondary); font-size: 13px; }
+        .stat .value { font-size: 20px; font-weight: 600; }
+        .grid-2 { display: grid; grid-template-columns: 1fr; gap: 16px; }
+        .empty { color: var(--text-secondary); }
+        code { background: var(--grid); padding: 1px 5px; border-radius: 4px; }
+    </style>
+</head>
+<body>
+<header>
+    <div class="wrap">
+        <a href="{% url 'dashboard:index' %}">MarketAnalyzer</a>
+    </div>
+</header>
+<main class="wrap">
+    {% block content %}{% endblock %}
+</main>
+</body>
+</html>

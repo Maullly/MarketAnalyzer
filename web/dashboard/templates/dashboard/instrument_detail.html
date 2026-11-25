@@ -1,0 +1,38 @@
+{% extends "dashboard/base.html" %}
+{% load market_format %}
+
+{% block title %}{{ instrument.symbol }} - MarketAnalyzer{% endblock %}
+
+{% block content %}
+<h1>{{ instrument.symbol }} <span class="muted">{{ instrument.name }}</span></h1>
+<p class="subtitle">
+    {{ instrument.get_instrument_type_display|capfirst }}{% if instrument.exchange %} · {{ instrument.exchange }}{% endif %}
+    · waluta {{ instrument.currency }} · ostatnie {{ days }} dni
+</p>
+
+{% include "dashboard/_period_filter.html" %}
+
+{% if summary %}
+    <section class="stats" aria-label="Statystyki okresu">
+        <div class="stat"><div class="label">Ostatnie zamknięcie ({{ summary.last_date|date:"Y-m-d" }})</div><div class="value">{{ summary.last_close|floatformat:2 }}</div></div>
+        <div class="stat"><div class="label">Zmiana 1D</div><div class="value">{{ summary.change_1d_pct|signed_pct }}</div></div>
+        <div class="stat"><div class="label">Zmiana w okresie</div><div class="value">{{ summary.period_return_pct|signed_pct }}</div></div>
+        <div class="stat"><div class="label">Zmienność roczna</div><div class="value">{% if summary.volatility_pct is not None %}{{ summary.volatility_pct|floatformat:1 }}%{% else %}–{% endif %}</div></div>
+        <div class="stat"><div class="label">Maks. obsunięcie</div><div class="value">{{ summary.max_drawdown_pct|floatformat:1 }}%</div></div>
+        <div class="stat"><div class="label">Zakres (min – maks)</div><div class="value">{{ summary.low|floatformat:2 }} – {{ summary.high|floatformat:2 }}</div></div>
+    </section>
+
+    <section class="card" style="margin-top: 16px">
+        <h2>Cena zamknięcia i średnie kroczące</h2>
+        {{ price_chart|safe }}
+    </section>
+    <section class="card">
+        <h2>Wolumen dzienny</h2>
+        {{ volume_chart|safe }}
+    </section>
+{% else %}
+    <section class="card empty">
+        <p>Brak notowań w wybranym okresie. Pobierz dane: <code>python -m collector fetch --symbol {{ instrument.symbol }}</code></p>
+    </section>
+{% endif %}
+{% endblock %}

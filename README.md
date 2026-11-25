@@ -36,8 +36,8 @@ MarketAnalyzer/
 - Python 3.12
 - Django
 - PostgreSQL 18 (sterownik `psycopg` 3)
-- Pandas *(kolejny etap)*
-- Plotly lub Matplotlib *(kolejny etap)*
+- Pandas (wskaźniki i statystyki)
+- Plotly (interaktywne wykresy)
 - źródła danych (bez klucza API): Binance (kryptowaluty), Yahoo Finance (akcje, także GPW)
 
 ## Aktualny stan
@@ -50,7 +50,23 @@ Etap 1 - szkielet projektu:
 - [x] modele danych: `Instrument` (akcja/kryptowaluta) i `Quote` (dzienne notowanie OHLCV)
       z ograniczeniami w bazie (unikalność instrument+dzień, spójność cen, nieujemny wolumen)
 - [x] collector: pobieranie dziennych notowań z Binance i Yahoo Finance do PostgreSQL
-- [ ] analiza danych (Pandas) i wykresy
+- [x] analiza danych (Pandas) i wykresy (Plotly) w aplikacji `dashboard`
+
+## Dashboard
+
+| Strona | Zawartość |
+|---|---|
+| `/` przegląd | tabela statystyk aktywnych instrumentów, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu |
+| `/instrument/<id>/` | statystyki instrumentu, cena zamknięcia ze średnimi SMA 20 i SMA 50, wolumen dzienny |
+
+Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
+
+Statystyki (`web/dashboard/analysis.py`):
+- **zmiana 1D i w okresie** - względem poprzedniego i pierwszego zamknięcia w okresie,
+- **zmienność roczna** - odchylenie standardowe dziennych stóp zwrotu × √252 dla akcji, × √365 dla kryptowalut,
+- **maksymalne obsunięcie** - największy spadek ceny od wcześniejszego szczytu w okresie,
+- **korelacja** - liczona tylko na dniach, w których notowane są wszystkie instrumenty
+  (kryptowaluty mają też weekendy).
 
 ## Collector
 

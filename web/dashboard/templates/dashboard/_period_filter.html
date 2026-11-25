@@ -1,0 +1,5 @@
+<nav class="filters" aria-label="Okres analizy">
+    {% for period in periods %}
+        <a href="?days={{ period }}"{% if period == days %} aria-current="true"{% endif %}>{{ period }} dni</a>
+    {% endfor %}
+</nav>

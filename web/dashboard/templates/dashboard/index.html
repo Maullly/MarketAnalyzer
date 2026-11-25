@@ -1,12 +1,66 @@
-<!doctype html>
-<html lang="pl">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>MarketAnalyzer</title>
-</head>
-<body>
-    <h1>MarketAnalyzer</h1>
-    <p>Analiza danych rynków finansowych - szkielet aplikacji działa.</p>
-</body>
-</html>
+{% extends "dashboard/base.html" %}
+{% load market_format %}
+
+{% block content %}
+<h1>Przegląd rynku</h1>
+<p class="subtitle">Dzienne notowania z ostatnich {{ days }} dni.</p>
+
+{% include "dashboard/_period_filter.html" %}
+
+{% if rows %}
+    <section class="card">
+        <h2>Instrumenty</h2>
+        <div class="table-scroll">
+            <table>
+                <thead>
+                <tr>
+                    <th>Instrument</th>
+                    <th>Ostatnie zamknięcie</th>
+                    <th>Zmiana 1D</th>
+                    <th>Zmiana w okresie</th>
+                    <th>Zmienność roczna</th>
+                    <th>Maks. obsunięcie</th>
+                    <th>Ostatnie notowanie</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for row in rows %}
+                    <tr>
+                        <td>
+                            {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}
+                            <a href="{% url 'dashboard:instrument_detail' row.instrument.pk %}?days={{ days }}">{{ row.instrument.symbol }}</a>
+                            <span class="muted">{{ row.instrument.name|truncatechars:28 }}</span>
+                        </td>
+                        <td>{{ row.summary.last_close|floatformat:2 }} {{ row.instrument.currency }}</td>
+                        <td>{{ row.summary.change_1d_pct|signed_pct }}</td>
+                        <td>{{ row.summary.period_return_pct|signed_pct }}</td>
+                        <td>{% if row.summary.volatility_pct is not None %}{{ row.summary.volatility_pct|floatformat:1 }}%{% else %}–{% endif %}</td>
+                        <td>{{ row.summary.max_drawdown_pct|floatformat:1 }}%</td>
+                        <td>{{ row.summary.last_date|date:"Y-m-d" }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <div class="grid-2">
+        <section class="card">
+            <h2>Porównanie wyników (wartość na początku okresu = 100)</h2>
+            {{ comparison_chart|safe }}
+        </section>
+        {% if correlation_chart %}
+            <section class="card">
+                <h2>Korelacja dziennych stóp zwrotu</h2>
+                <p class="subtitle">Liczona na dniach, w których notowane są wszystkie instrumenty: 1 to pełna zgodność ruchów, 0 brak związku, −1 ruchy przeciwne.</p>
+                {{ correlation_chart|safe }}
+            </section>
+        {% endif %}
+    </div>
+{% else %}
+    <section class="card empty">
+        <p>Brak notowań w wybranym okresie. Dodaj instrumenty i pobierz dane collectorem:</p>
+        <p><code>python -m collector add BTCUSDT --type crypto</code><br><code>python -m collector fetch</code></p>
+    </section>
+{% endif %}
+{% endblock %}

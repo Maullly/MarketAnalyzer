@@ -30,7 +30,14 @@ Opis projektu, architektura i uruchomienie: `README.md`. Tu tylko zasady pisania
 
 ## Podział aplikacji Django
 - `market` - jedyne miejsce na modele danych rynkowych; zapisuje do nich collector, czyta dashboard.
-- `dashboard` - widoki, analiza i wykresy; bez własnych modeli.
+- `dashboard` - widoki, analiza i wykresy; bez własnych modeli. Obliczenia w `analysis.py` (Pandas),
+  wykresy w `charts.py` (Plotly), widoki tylko łączą jedno z drugim.
+
+## Wykresy
+- Kolory serii ze stałej palety `SERIES_COLORS` w `charts.py`, w kolejności - nie dodawaj nowych odcieni.
+  Kolor należy do instrumentu (kolejność dodania), nie do pozycji na liście.
+- Nigdy dwie osie Y na jednym wykresie; dwie miary o różnej skali to dwa wykresy albo wspólna baza (= 100).
+- Każda wartość z wykresu musi być też dostępna poza dymkiem (tabela, etykieta).
 - `collector/providers` nie importuje Django - logika zapisu do bazy jest w `collector/service.py`.
 
 ## Baza danych
