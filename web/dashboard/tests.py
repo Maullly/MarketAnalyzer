@@ -1,5 +1,6 @@
 import datetime
 from decimal import Decimal
+from unittest import mock
 
 import pandas as pd
 from django.test import SimpleTestCase, TestCase
@@ -8,6 +9,7 @@ from django.utils import timezone
 from market.models import Instrument, Quote
 
 from . import analysis
+from .collector_runner import RunResult, parse_log
 
 
 def frame(closes):
@@ -71,10 +73,23 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "cdn.plot.ly")
 
     def test_index_without_data_shows_hint(self):
-        """Bez notowań przegląd podpowiada, jak pobrać dane collectorem."""
+        """Bez notowań przegląd podpowiada, żeby pobrać dane przyciskiem."""
         Quote.objects.all().delete()
         response = self.client.get(reverse("dashboard:index"))
-        self.assertContains(response, "python -m collector fetch")
+        self.assertContains(response, "nie mają notowań w tym okresie")
+
+    def test_selection_limits_overview_and_is_remembered(self):
+        """Wybór instrumentów ogranicza przegląd i obowiązuje także przy kolejnym wejściu bez parametrów."""
+        aaa = self.instruments[0]
+        response = self.client.get(reverse("dashboard:index"), {"select": "1", "instrument": aaa.pk})
+        self.assertEqual([row["instrument"] for row in response.context["rows"]], [aaa])
+        response = self.client.get(reverse("dashboard:index"))
+        self.assertEqual([row["instrument"] for row in response.context["rows"]], [aaa])
+
+    def test_empty_selection_shows_all(self):
+        """Odznaczenie wszystkich instrumentów pokazuje wszystkie zamiast pustej strony."""
+        response = self.client.get(reverse("dashboard:index"), {"select": "1"})
+        self.assertEqual(len(response.context["rows"]), 2)
 
     def test_invalid_period_falls_back_to_default(self):
         """Nieobsługiwany okres w adresie daje okres domyślny zamiast błędu."""
@@ -92,3 +107,88 @@ class DashboardViewTests(TestCase):
         """Nieistniejący instrument daje odpowiedź 404."""
         response = self.client.get(reverse("dashboard:instrument_detail", args=[999999]))
         self.assertEqual(response.status_code, 404)
+
+
+@mock.patch("dashboard.views.run_collector")
+class InstrumentManagementTests(TestCase):
+    def setUp(self):
+        self.instrument = Instrument.objects.create(
+            symbol="AAA", name="AAA", instrument_type=Instrument.Type.STOCK, currency="USD"
+        )
+
+    def test_add_runs_collector_add_then_fetch(self, run):
+        """Dodanie instrumentu uruchamia collector: najpierw dodanie, potem pobranie historii."""
+        run.return_value = RunResult(ok=True, messages=[("INFO", "Dodano CDR.WA")])
+        response = self.client.post(reverse("dashboard:instrument_add"), {"symbol": " cdr.wa ", "instrument_type": "stock"})
+        self.assertRedirects(response, reverse("dashboard:instrument_list"))
+        self.assertEqual(
+            run.call_args_list,
+            [mock.call("add", "CDR.WA", "--type", "stock"), mock.call("fetch", "--symbol", "CDR.WA")],
+        )
+
+    def test_failed_add_skips_fetch_and_shows_error(self, run):
+        """Gdy collector nie doda instrumentu, historia nie jest pobierana, a błąd trafia do komunikatów."""
+        run.return_value = RunResult(ok=False, messages=[("ERROR", "HTTP 404")])
+        response = self.client.post(
+            reverse("dashboard:instrument_add"), {"symbol": "NOPE", "instrument_type": "stock"}, follow=True
+        )
+        self.assertEqual(run.call_count, 1)
+        self.assertContains(response, "HTTP 404")
+
+    def test_invalid_symbol_is_rejected_without_running_collector(self, run):
+        """Symbol ze znakami spoza dozwolonego zestawu nie dociera do collectora."""
+        response = self.client.post(
+            reverse("dashboard:instrument_add"), {"symbol": "AA;del", "instrument_type": "stock"}, follow=True
+        )
+        run.assert_not_called()
+        self.assertContains(response, "Dozwolone są litery")
+
+    def test_toggle_hides_instrument(self, run):
+        """Ukrycie instrumentu oznacza go jako nieaktywny."""
+        self.client.post(reverse("dashboard:instrument_toggle", args=[self.instrument.pk]))
+        self.instrument.refresh_from_db()
+        self.assertFalse(self.instrument.is_active)
+
+    def test_delete_removes_instrument_with_quotes(self, run):
+        """Usunięcie instrumentu usuwa też jego notowania."""
+        Quote.objects.create(
+            instrument=self.instrument, trade_date=datetime.date(2026, 11, 24), open=1, high=1, low=1, close=1,
+            volume=1, source="test",
+        )
+        self.client.post(reverse("dashboard:instrument_delete", args=[self.instrument.pk]))
+        self.assertFalse(Instrument.objects.exists())
+        self.assertFalse(Quote.objects.exists())
+
+    def test_delete_requires_post(self, run):
+        """Wejście na adres usuwania zwykłym linkiem niczego nie usuwa."""
+        response = self.client.get(reverse("dashboard:instrument_delete", args=[self.instrument.pk]))
+        self.assertEqual(response.status_code, 405)
+        self.assertTrue(Instrument.objects.exists())
+
+    def test_fetch_single_symbol_returns_to_page(self, run):
+        """Pobranie danych jednego instrumentu wraca na stronę, z której wysłano formularz."""
+        run.return_value = RunResult(ok=True, messages=[])
+        detail = reverse("dashboard:instrument_detail", args=[self.instrument.pk])
+        response = self.client.post(reverse("dashboard:fetch_quotes"), {"symbol": "AAA", "next": detail})
+        run.assert_called_once_with("fetch", "--symbol", "AAA")
+        self.assertRedirects(response, detail)
+
+    def test_fetch_ignores_external_redirect(self, run):
+        """Adres powrotu spoza aplikacji jest ignorowany."""
+        run.return_value = RunResult(ok=True, messages=[])
+        response = self.client.post(reverse("dashboard:fetch_quotes"), {"next": "https://example.com/"})
+        self.assertRedirects(response, reverse("dashboard:index"), fetch_redirect_response=False)
+
+
+class CollectorRunnerTests(SimpleTestCase):
+    def test_log_lines_are_parsed_with_level(self):
+        """Z wyjścia collectora brane są tylko linie logu, razem z poziomem."""
+        output = (
+            "2026-11-25 12:00:00,123 INFO collector: AAPL: od 2026-11-24 zapisano notowań: 1\n"
+            "Traceback (most recent call last):\n"
+            "2026-11-25 12:00:01,456 ERROR collector: HTTP 404 z https://example\n"
+        )
+        self.assertEqual(
+            parse_log(output),
+            [("INFO", "AAPL: od 2026-11-24 zapisano notowań: 1"), ("ERROR", "HTTP 404 z https://example")],
+        )

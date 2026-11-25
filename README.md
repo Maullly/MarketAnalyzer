@@ -56,10 +56,15 @@ Etap 1 - szkielet projektu:
 
 | Strona | Zawartość |
 |---|---|
-| `/` przegląd | tabela statystyk aktywnych instrumentów, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu |
-| `/instrument/<id>/` | statystyki instrumentu, cena zamknięcia ze średnimi SMA 20 i SMA 50, wolumen dzienny |
+| `/` przegląd | wybór instrumentów, tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
+| `/instrument/<id>/` | statystyki instrumentu, cena zamknięcia ze średnimi SMA 20 i SMA 50, wolumen dzienny, pobranie danych tego instrumentu |
+| `/instruments/` | dodawanie instrumentów (z automatycznym pobraniem roku historii), ukrywanie i usuwanie |
 
-Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
+- Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
+- Wybór instrumentów na przeglądzie zapamiętuje sesja przeglądarki.
+- Przyciski pobierania i dodawania uruchamiają collector jako osobny proces (`python -m collector ...`),
+  więc collector pozostaje samodzielnym programem - strona WWW wywołuje go tak jak harmonogram zadań.
+- Aplikacja nie ma logowania - przeznaczona jest do uruchamiania lokalnie.
 
 Statystyki (`web/dashboard/analysis.py`):
 - **zmiana 1D i w okresie** - względem poprzedniego i pierwszego zamknięcia w okresie,

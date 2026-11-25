@@ -6,5 +6,10 @@ app_name = "dashboard"
 
 urlpatterns = [
     path("", views.index, name="index"),
+    path("fetch/", views.fetch_quotes, name="fetch_quotes"),
     path("instrument/<int:pk>/", views.instrument_detail, name="instrument_detail"),
+    path("instruments/", views.instrument_list, name="instrument_list"),
+    path("instruments/add/", views.instrument_add, name="instrument_add"),
+    path("instruments/<int:pk>/toggle/", views.instrument_toggle, name="instrument_toggle"),
+    path("instruments/<int:pk>/delete/", views.instrument_delete, name="instrument_delete"),
 ]

@@ -4,11 +4,23 @@
 {% block title %}{{ instrument.symbol }} - MarketAnalyzer{% endblock %}
 
 {% block content %}
-<h1>{{ instrument.symbol }} <span class="muted">{{ instrument.name }}</span></h1>
-<p class="subtitle">
-    {{ instrument.get_instrument_type_display|capfirst }}{% if instrument.exchange %} · {{ instrument.exchange }}{% endif %}
-    · waluta {{ instrument.currency }} · ostatnie {{ days }} dni
-</p>
+<div class="toolbar">
+    <div>
+        <h1>{{ instrument.symbol }} <span class="muted">{{ instrument.name }}</span></h1>
+        <p class="subtitle">
+            {{ instrument.get_instrument_type_display|capfirst }}{% if instrument.exchange %} · {{ instrument.exchange }}{% endif %}
+            · waluta {{ instrument.currency }} · ostatnie {{ days }} dni{% if not instrument.is_active %} · ukryty{% endif %}
+        </p>
+    </div>
+    {% if instrument.is_active %}
+        <form method="post" action="{% url 'dashboard:fetch_quotes' %}" data-busy="Pobieranie…">
+            {% csrf_token %}
+            <input type="hidden" name="symbol" value="{{ instrument.symbol }}">
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="button">Pobierz najnowsze dane</button>
+        </form>
+    {% endif %}
+</div>
 
 {% include "dashboard/_period_filter.html" %}
 

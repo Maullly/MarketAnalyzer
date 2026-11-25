@@ -16,11 +16,12 @@ class BinanceProvider:
     name = "binance"
 
     def describe(self, symbol: str) -> InstrumentInfo:
-        data = get_json(f"{BASE_URL}/exchangeInfo", {"symbol": symbol.upper()})
         try:
-            pair = data["symbols"][0]
-        except (KeyError, IndexError) as exc:
-            raise ProviderError(f"Binance nie zna pary {symbol}") from exc
+            pair = get_json(f"{BASE_URL}/exchangeInfo", {"symbol": symbol.upper()})["symbols"][0]
+        except (ProviderError, KeyError, IndexError) as exc:
+            raise ProviderError(
+                f"Binance nie zna pary {symbol}. Podaj parę z walutą notowania, np. BTCUSDT albo ETHUSDT."
+            ) from exc
         return InstrumentInfo(
             symbol=pair["symbol"],
             name=f"{pair['baseAsset']}/{pair['quoteAsset']}",

@@ -2,10 +2,41 @@
 {% load market_format %}
 
 {% block content %}
-<h1>Przegląd rynku</h1>
-<p class="subtitle">Dzienne notowania z ostatnich {{ days }} dni.</p>
+<div class="toolbar">
+    <div>
+        <h1>Przegląd rynku</h1>
+        <p class="subtitle">Dzienne notowania z ostatnich {{ days }} dni.</p>
+    </div>
+    {% if choices %}
+        <form method="post" action="{% url 'dashboard:fetch_quotes' %}" data-busy="Pobieranie…">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="button">Pobierz najnowsze dane</button>
+        </form>
+    {% endif %}
+</div>
 
 {% include "dashboard/_period_filter.html" %}
+
+{% if choices %}
+    <form method="get" class="chips" id="selection" aria-label="Wybór instrumentów">
+        <input type="hidden" name="select" value="1">
+        <input type="hidden" name="days" value="{{ days }}">
+        {% for choice in choices %}
+            <label class="chip">
+                <input type="checkbox" name="instrument" value="{{ choice.instrument.pk }}"{% if choice.checked %} checked{% endif %}>
+                {% if choice.color %}<span class="swatch" style="background: {{ choice.color }}"></span>{% endif %}
+                {{ choice.instrument.symbol }}
+            </label>
+        {% endfor %}
+        <noscript><button type="submit" class="button small secondary">Pokaż</button></noscript>
+    </form>
+    <script>
+        document.querySelectorAll("#selection input[type=checkbox]").forEach(function (box) {
+            box.addEventListener("change", function () { box.form.submit(); });
+        });
+    </script>
+{% endif %}
 
 {% if rows %}
     <section class="card">
@@ -47,20 +78,27 @@
     <div class="grid-2">
         <section class="card">
             <h2>Porównanie wyników (wartość na początku okresu = 100)</h2>
+            {% if uncharted %}
+                <p class="subtitle">Wykresy pokazują najwyżej 8 instrumentów. Bez wykresu: {{ uncharted|join:", " }} - ukryj część instrumentów na stronie Instrumenty, żeby je pokazać.</p>
+            {% endif %}
             {{ comparison_chart|safe }}
         </section>
         {% if correlation_chart %}
             <section class="card">
                 <h2>Korelacja dziennych stóp zwrotu</h2>
-                <p class="subtitle">Liczona na dniach, w których notowane są wszystkie instrumenty: 1 to pełna zgodność ruchów, 0 brak związku, −1 ruchy przeciwne.</p>
+                <p class="subtitle">Liczona na dniach, w których notowane są wszystkie wybrane instrumenty: 1 to pełna zgodność ruchów, 0 brak związku, −1 ruchy przeciwne.</p>
                 {{ correlation_chart|safe }}
             </section>
         {% endif %}
     </div>
+{% elif choices %}
+    <section class="card empty">
+        <p>Wybrane instrumenty nie mają notowań w tym okresie. Użyj przycisku „Pobierz najnowsze dane”.</p>
+    </section>
 {% else %}
     <section class="card empty">
-        <p>Brak notowań w wybranym okresie. Dodaj instrumenty i pobierz dane collectorem:</p>
-        <p><code>python -m collector add BTCUSDT --type crypto</code><br><code>python -m collector fetch</code></p>
+        <p>Nie ma jeszcze żadnych aktywnych instrumentów.
+            <a href="{% url 'dashboard:instrument_list' %}">Dodaj spółkę lub kryptowalutę</a>, a notowania pobiorą się automatycznie.</p>
     </section>
 {% endif %}
 {% endblock %}

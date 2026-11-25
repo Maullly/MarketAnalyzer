@@ -19,7 +19,12 @@ class YahooProvider:
     name = "yahoo"
 
     def describe(self, symbol: str) -> InstrumentInfo:
-        meta = self._chart(symbol, {"range": "5d"})["meta"]
+        try:
+            meta = self._chart(symbol, {"range": "5d"})["meta"]
+        except ProviderError as exc:
+            raise ProviderError(
+                f"Yahoo Finance nie zna symbolu {symbol}. Sprawdź zapis, np. AAPL albo CDR.WA dla GPW."
+            ) from exc
         return InstrumentInfo(
             symbol=meta["symbol"],
             name=meta.get("longName") or meta.get("shortName") or meta["symbol"],

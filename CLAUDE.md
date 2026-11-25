@@ -39,6 +39,8 @@ Opis projektu, architektura i uruchomienie: `README.md`. Tu tylko zasady pisania
 - Nigdy dwie osie Y na jednym wykresie; dwie miary o różnej skali to dwa wykresy albo wspólna baza (= 100).
 - Każda wartość z wykresu musi być też dostępna poza dymkiem (tabela, etykieta).
 - `collector/providers` nie importuje Django - logika zapisu do bazy jest w `collector/service.py`.
+- `web` nie importuje pakietu `collector`; uruchamia go jako proces przez `dashboard/collector_runner.py`.
+  Wyjście collectora (format logu) jest kontraktem - zmiana formatu wymaga zmiany `LOG_LINE` w runnerze.
 
 ## Baza danych
 - Lokalny PostgreSQL (localhost:5432, baza i rola `marketanalyzer`), dane dostępowe tylko w `.env`.

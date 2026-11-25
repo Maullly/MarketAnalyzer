@@ -26,7 +26,44 @@
         header { background: var(--surface); border-bottom: 1px solid var(--border); }
         .wrap { max-width: 1200px; margin: 0 auto; padding: 0 16px; }
         header .wrap { display: flex; align-items: center; gap: 24px; height: 56px; }
-        header a { color: var(--text-primary); text-decoration: none; font-weight: 600; }
+        header a { color: var(--text-primary); text-decoration: none; }
+        header .brand { font-weight: 600; }
+        .nav { display: flex; gap: 4px; }
+        .nav a { padding: 6px 10px; border-radius: 6px; color: var(--text-secondary); }
+        .nav a:hover { background: var(--page); }
+        .nav a[aria-current="page"] { color: var(--text-primary); font-weight: 600; background: var(--page); }
+        .toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+        .button {
+            display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 6px; font: inherit;
+            font-size: 14px; cursor: pointer; border: 1px solid var(--accent); background: var(--accent); color: #ffffff;
+        }
+        .button:disabled { opacity: 0.6; cursor: progress; }
+        .button.secondary { background: var(--surface); color: var(--text-primary); border-color: var(--border); }
+        .button.danger { background: var(--surface); color: var(--delta-down); border-color: var(--border); }
+        .button.small { padding: 4px 10px; font-size: 13px; }
+        .inline { display: inline; }
+        .messages { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 6px; }
+        .message { padding: 10px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); font-size: 14px; }
+        .message::before { font-weight: 700; margin-right: 6px; }
+        .message.success::before { content: "✓"; color: var(--delta-up); }
+        .message.warning::before { content: "!"; color: #9a6700; }
+        .message.error::before { content: "✕"; color: var(--delta-down); }
+        .message.error { border-color: var(--delta-down); }
+        .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+        .chip {
+            display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border);
+            border-radius: 999px; background: var(--surface); font-size: 14px; cursor: pointer; user-select: none;
+        }
+        .chip input { margin: 0; accent-color: var(--accent); }
+        .chip .swatch { margin-right: 0; }
+        .add-form { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+        .add-form label { display: grid; gap: 4px; font-size: 13px; color: var(--text-secondary); }
+        .add-form input, .add-form select {
+            font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid var(--axis, #c2c2c2); border-radius: 6px;
+            background: var(--surface); color: var(--text-primary); min-width: 200px;
+        }
+        tr.inactive td { color: var(--text-secondary); }
+        .actions { display: flex; gap: 6px; justify-content: flex-end; }
         main { padding: 24px 0 48px; }
         h1 { font-size: 24px; margin: 0 0 4px; }
         h2 { font-size: 16px; margin: 0 0 12px; }
@@ -42,7 +79,7 @@
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
         th, td { padding: 8px 10px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; }
         th { color: var(--text-secondary); font-weight: 500; }
-        th:first-child, td:first-child { text-align: left; }
+        th:first-child, td:first-child, th.text, td.text { text-align: left; }
         td { font-variant-numeric: tabular-nums; }
         td a { color: var(--text-primary); font-weight: 600; text-decoration: none; }
         td a:hover { text-decoration: underline; }
@@ -62,11 +99,35 @@
 <body>
 <header>
     <div class="wrap">
-        <a href="{% url 'dashboard:index' %}">MarketAnalyzer</a>
+        <a class="brand" href="{% url 'dashboard:index' %}">MarketAnalyzer</a>
+        {% with name=request.resolver_match.url_name %}
+            <nav class="nav">
+                <a href="{% url 'dashboard:index' %}"{% if name == "index" or name == "instrument_detail" %} aria-current="page"{% endif %}>Przegląd</a>
+                <a href="{% url 'dashboard:instrument_list' %}"{% if name == "instrument_list" %} aria-current="page"{% endif %}>Instrumenty</a>
+            </nav>
+        {% endwith %}
     </div>
 </header>
 <main class="wrap">
+    {% if messages %}
+        <ul class="messages" role="status">
+            {% for message in messages %}
+                <li class="message {{ message.tags }}">{{ message }}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
     {% block content %}{% endblock %}
 </main>
+<script>
+    // Pobieranie danych trwa kilka sekund - blokada przycisku chroni przed podwójnym uruchomieniem collectora.
+    document.querySelectorAll("form[data-busy]").forEach(function (form) {
+        form.addEventListener("submit", function (event) {
+            var message = form.getAttribute("data-confirm");
+            if (message && !window.confirm(message)) { event.preventDefault(); return; }
+            var button = form.querySelector("button[type=submit]");
+            if (button) { button.disabled = true; button.textContent = form.getAttribute("data-busy"); }
+        });
+    });
+</script>
 </body>
 </html>

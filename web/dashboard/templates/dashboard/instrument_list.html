@@ -1,0 +1,78 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}Instrumenty - MarketAnalyzer{% endblock %}
+
+{% block content %}
+<h1>Instrumenty</h1>
+<p class="subtitle">Spółki i kryptowaluty, dla których collector pobiera notowania.</p>
+
+<section class="card">
+    <h2>Dodaj instrument</h2>
+    <form method="post" action="{% url 'dashboard:instrument_add' %}" class="add-form" data-busy="Dodawanie i pobieranie historii…">
+        {% csrf_token %}
+        <label>{{ form.symbol.label }} {{ form.symbol }}</label>
+        <label>{{ form.instrument_type.label }} {{ form.instrument_type }}</label>
+        <button type="submit" class="button">Dodaj i pobierz dane</button>
+    </form>
+    <p class="subtitle" style="margin: 12px 0 0">
+        Akcje w zapisie Yahoo Finance: <code>AAPL</code>, <code>MSFT</code>, spółki z GPW z końcówką <code>.WA</code> (<code>CDR.WA</code>, <code>PKO.WA</code>).
+        Kryptowaluty jako pary Binance: <code>BTCUSDT</code>, <code>ETHUSDT</code>, <code>SOLUSDT</code>.
+        Nazwa, waluta i giełda pobierają się z API, a historia notowań obejmuje ostatni rok.
+    </p>
+</section>
+
+<section class="card">
+    <h2>Lista</h2>
+    {% if instruments %}
+        <div class="table-scroll">
+            <table>
+                <thead>
+                <tr>
+                    <th>Instrument</th>
+                    <th class="text">Typ</th>
+                    <th class="text">Giełda</th>
+                    <th class="text">Waluta</th>
+                    <th>Notowania</th>
+                    <th>Ostatnie notowanie</th>
+                    <th class="text">Status</th>
+                    <th><span class="muted">Akcje</span></th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for instrument in instruments %}
+                    <tr{% if not instrument.is_active %} class="inactive"{% endif %}>
+                        <td>
+                            {% if instrument.color %}<span class="swatch" style="background: {{ instrument.color }}"></span>{% endif %}
+                            <a href="{% url 'dashboard:instrument_detail' instrument.pk %}">{{ instrument.symbol }}</a>
+                            <span class="muted">{{ instrument.name|truncatechars:32 }}</span>
+                        </td>
+                        <td class="text">{{ instrument.get_instrument_type_display }}</td>
+                        <td class="text">{{ instrument.exchange|default:"–" }}</td>
+                        <td class="text">{{ instrument.currency }}</td>
+                        <td>{{ instrument.count }}</td>
+                        <td>{{ instrument.last|date:"Y-m-d"|default:"–" }}</td>
+                        <td class="text">{% if instrument.is_active %}aktywny{% else %}ukryty{% endif %}</td>
+                        <td>
+                            <div class="actions">
+                                <form method="post" action="{% url 'dashboard:instrument_toggle' instrument.pk %}" class="inline">
+                                    {% csrf_token %}
+                                    <button type="submit" class="button small secondary">{% if instrument.is_active %}Ukryj{% else %}Przywróć{% endif %}</button>
+                                </form>
+                                <form method="post" action="{% url 'dashboard:instrument_delete' instrument.pk %}" class="inline"
+                                      data-busy="Usuwanie…" data-confirm="Usunąć {{ instrument.symbol }} razem z notowaniami ({{ instrument.count }})? Tej operacji nie można cofnąć.">
+                                    {% csrf_token %}
+                                    <button type="submit" class="button small danger">Usuń</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="subtitle" style="margin: 12px 0 0">Ukryty instrument nie pojawia się na przeglądzie i nie jest pobierany, ale zachowuje swoje notowania.</p>
+    {% else %}
+        <p class="empty">Brak instrumentów - dodaj pierwszy formularzem powyżej.</p>
+    {% endif %}
+</section>
+{% endblock %}
