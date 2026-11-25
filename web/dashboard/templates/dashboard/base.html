@@ -1,10 +1,13 @@
-<!doctype html>
+{% load static %}<!doctype html>
 <html lang="pl">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}MarketAnalyzer{% endblock %}</title>
-    {% if plotly_js_url %}<script src="{{ plotly_js_url }}" charset="utf-8"></script>{% endif %}
+    {% if plotly_js_url %}
+        <script src="{{ plotly_js_url }}" charset="utf-8"></script>
+        <script src="{% static 'dashboard/plotly-locale-pl.js' %}" charset="utf-8"></script>
+    {% endif %}
     <style>
         :root {
             color-scheme: light;

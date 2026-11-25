@@ -62,7 +62,7 @@
                             <a href="{% url 'dashboard:instrument_detail' row.instrument.pk %}?days={{ days }}">{{ row.instrument.symbol }}</a>
                             <span class="muted">{{ row.instrument.name|truncatechars:28 }}</span>
                         </td>
-                        <td>{{ row.summary.last_close|floatformat:2 }} {{ row.instrument.currency }}</td>
+                        <td>{{ row.summary.last_close|price }} {{ row.instrument.currency }}</td>
                         <td>{{ row.summary.change_1d_pct|signed_pct }}</td>
                         <td>{{ row.summary.period_return_pct|signed_pct }}</td>
                         <td>{% if row.summary.volatility_pct is not None %}{{ row.summary.volatility_pct|floatformat:1 }}%{% else %}–{% endif %}</td>

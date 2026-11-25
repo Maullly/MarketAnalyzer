@@ -8,8 +8,9 @@ from django.urls import reverse
 from django.utils import timezone
 from market.models import Instrument, Quote
 
-from . import analysis
+from . import analysis, charts
 from .collector_runner import RunResult, parse_log
+from .templatetags import market_format
 
 
 def frame(closes):
@@ -107,6 +108,39 @@ class DashboardViewTests(TestCase):
         """Nieistniejący instrument daje odpowiedź 404."""
         response = self.client.get(reverse("dashboard:instrument_detail", args=[999999]))
         self.assertEqual(response.status_code, 404)
+
+    def test_detail_defaults_to_candles_with_polish_locale(self):
+        """Strona instrumentu domyślnie pokazuje świece i ładuje polskie ustawienia wykresów."""
+        response = self.client.get(reverse("dashboard:instrument_detail", args=[self.instruments[0].pk]))
+        self.assertEqual(response.context["style"], "candles")
+        self.assertContains(response, '"type":"candlestick"')
+        self.assertContains(response, "plotly-locale-pl.js")
+        self.assertContains(response, '"locale": "pl"')
+
+    def test_detail_line_style_and_unknown_style_fallback(self):
+        """Widok liniowy nie zawiera świec, a nieznany rodzaj wykresu daje świece."""
+        url = reverse("dashboard:instrument_detail", args=[self.instruments[0].pk])
+        self.assertNotContains(self.client.get(url, {"chart": "line"}), '"type":"candlestick"')
+        self.assertEqual(self.client.get(url, {"chart": "pie"}).context["style"], "candles")
+
+
+class ChartFormatTests(SimpleTestCase):
+    def test_price_decimals_follow_price_level(self):
+        """Tanie instrumenty dostają więcej miejsc po przecinku, żeby cena nie wyglądała na zero."""
+        self.assertEqual(charts.price_format(pd.Series([350.0, 360.0])), ",.2f")
+        self.assertEqual(charts.price_format(pd.Series([0.5, 0.6])), ",.4f")
+        self.assertEqual(charts.price_format(pd.Series([0.00002, 0.00003])), ",.8f")
+
+    def test_volume_unit_matches_magnitude(self):
+        """Jednostka wolumenu zależy od największej wartości w okresie."""
+        self.assertEqual(charts.volume_unit(pd.Series([2.5e8, 1e7])), (1e6, "mln"))
+        self.assertEqual(charts.volume_unit(pd.Series([19_000.0])), (1e3, "tys."))
+        self.assertEqual(charts.volume_unit(pd.Series([12.5])), (1.0, ""))
+
+    def test_price_filter_uses_polish_format(self):
+        """Filtr ceny stosuje przecinek dziesiętny i separator tysięcy."""
+        self.assertEqual(market_format.price(58793.93), "58\xa0793,93")
+        self.assertEqual(market_format.price(0.00002345), "0,00002345")
 
 
 @mock.patch("dashboard.views.run_collector")

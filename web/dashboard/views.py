@@ -100,12 +100,16 @@ def instrument_detail(request, pk: int):
     days = _period(request)
     df = analysis.quotes_frame(instrument, timezone.localdate() - timedelta(days=days))
 
-    context = {"instrument": instrument, "days": days, "periods": PERIODS}
+    style = request.GET.get("chart")
+    style = style if style in charts.CHART_STYLES else charts.CHART_STYLES[0]
+    skip_weekends = instrument.instrument_type == Instrument.Type.STOCK
+
+    context = {"instrument": instrument, "days": days, "periods": PERIODS, "style": style}
     if not df.empty:
         context.update(
             summary=analysis.summarize(df, analysis.PERIODS_PER_YEAR[instrument.instrument_type]),
-            price_chart=charts.price_chart(df, instrument.currency),
-            volume_chart=charts.volume_chart(df),
+            price_chart=charts.price_chart(df, instrument.currency, style, skip_weekends),
+            volume_chart=charts.volume_chart(df, skip_weekends),
             plotly_js_url=charts.PLOTLY_JS_URL,
         )
     return render(request, "dashboard/instrument_detail.html", context)
