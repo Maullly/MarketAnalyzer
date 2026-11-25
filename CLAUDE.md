@@ -23,9 +23,15 @@ Opis projektu, architektura i uruchomienie: `README.md`. Tu tylko zasady pisania
 - Typy: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`, `perf`, `style`.
 - Scope = część projektu: `web`, `market`, `dashboard`, `collector`, `db`; zmianę przekrojową zostaw bez scope.
 
+## Testy
+- Wszystkie testy z katalogu głównego:
+  `python -m django test collector market dashboard --pythonpath web --settings marketanalyzer.settings`
+- Testy klientów API (`collector/providers`) działają na zapisanych odpowiedziach, bez sieci.
+
 ## Podział aplikacji Django
 - `market` - jedyne miejsce na modele danych rynkowych; zapisuje do nich collector, czyta dashboard.
 - `dashboard` - widoki, analiza i wykresy; bez własnych modeli.
+- `collector/providers` nie importuje Django - logika zapisu do bazy jest w `collector/service.py`.
 
 ## Baza danych
 - Lokalny PostgreSQL (localhost:5432, baza i rola `marketanalyzer`), dane dostępowe tylko w `.env`.

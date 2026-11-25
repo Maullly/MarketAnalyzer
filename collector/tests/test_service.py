@@ -1,0 +1,73 @@
+import datetime
+from decimal import Decimal
+from unittest import mock
+
+from django.test import TestCase
+from market.models import Instrument, Quote
+
+from collector import service
+from collector.providers import Bar, InstrumentInfo
+
+DAY = datetime.date(2026, 11, 24)
+
+
+def bar(trade_date, close, high="110"):
+    return Bar(trade_date, Decimal("100"), Decimal(high), Decimal("90"), Decimal(close), Decimal("5"))
+
+
+class FakeProvider:
+    """Dostawca testowy zwracający z góry zadane notowania i zapamiętujący datę początkową zapytania."""
+
+    name = "fake"
+
+    def __init__(self, bars):
+        self.bars = bars
+        self.requested_start = None
+
+    def describe(self, symbol):
+        return InstrumentInfo(symbol=symbol.upper(), name="Fake Coin", currency="USDT", exchange="Fake")
+
+    def daily_bars(self, symbol, start):
+        self.requested_start = start
+        return self.bars
+
+
+class CollectTests(TestCase):
+    def setUp(self):
+        self.instrument = Instrument.objects.create(
+            symbol="FAKEUSDT", name="Fake", instrument_type=Instrument.Type.CRYPTO, currency="USDT"
+        )
+
+    def run_collect(self, bars, days=None):
+        provider = FakeProvider(bars)
+        with mock.patch.object(service, "provider_for", return_value=provider):
+            result = service.collect(self.instrument, days)
+        return provider, result
+
+    def test_existing_day_is_overwritten(self):
+        """Ponowne pobranie tego samego dnia aktualizuje notowanie zamiast tworzyć duplikat."""
+        self.run_collect([bar(DAY, "100")])
+        self.run_collect([bar(DAY, "105")])
+        self.assertEqual(Quote.objects.get().close, Decimal("105"))
+
+    def test_inconsistent_bar_is_skipped(self):
+        """Notowanie niespójne jest pomijane, a pozostałe zapisywane."""
+        _, result = self.run_collect([bar(DAY, "100"), bar(DAY + datetime.timedelta(days=1), "120")])
+        self.assertEqual((result.saved, result.skipped), (1, 1))
+        self.assertEqual(Quote.objects.count(), 1)
+
+    def test_next_run_starts_from_last_saved_day(self):
+        """Kolejne pobranie zaczyna od ostatniego zapisanego dnia, żeby nadpisać ewentualną niepełną sesję."""
+        self.run_collect([bar(DAY, "100")])
+        provider, _ = self.run_collect([])
+        self.assertEqual(provider.requested_start, DAY)
+
+
+class AddInstrumentTests(TestCase):
+    def test_instrument_is_created_from_provider_info(self):
+        """Nowy instrument dostaje symbol, nazwę i walutę z opisu dostawcy; drugie dodanie jest odrzucane."""
+        with mock.patch.object(service, "provider_for", return_value=FakeProvider([])):
+            instrument = service.add_instrument("fakeusdt", "crypto")
+            with self.assertRaises(ValueError):
+                service.add_instrument("fakeusdt", "crypto")
+        self.assertEqual((instrument.symbol, instrument.currency), ("FAKEUSDT", "USDT"))

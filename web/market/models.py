@@ -15,7 +15,9 @@ class Instrument(models.Model):
     symbol = models.CharField("symbol", max_length=32)
     name = models.CharField("nazwa", max_length=200)
     instrument_type = models.CharField("typ", max_length=10, choices=Type.choices)
-    currency = models.CharField("waluta notowań", max_length=3, help_text="Kod ISO 4217, np. USD, PLN.")
+    currency = models.CharField(
+        "waluta notowań", max_length=10, help_text="Kod ISO 4217 (USD, PLN) albo stablecoina (USDT)."
+    )
     exchange = models.CharField("giełda", max_length=50, blank=True)
     is_active = models.BooleanField("aktywny", default=True, help_text="Collector pobiera tylko aktywne instrumenty.")
     created_at = models.DateTimeField("utworzono", auto_now_add=True)

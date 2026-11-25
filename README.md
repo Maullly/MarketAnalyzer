@@ -38,7 +38,7 @@ MarketAnalyzer/
 - PostgreSQL 18 (sterownik `psycopg` 3)
 - Pandas *(kolejny etap)*
 - Plotly lub Matplotlib *(kolejny etap)*
-- zewnętrzne API z danymi giełdowymi i kryptowalutami *(kolejny etap)*
+- źródła danych (bez klucza API): Binance (kryptowaluty), Yahoo Finance (akcje, także GPW)
 
 ## Aktualny stan
 
@@ -46,12 +46,35 @@ Etap 1 - szkielet projektu:
 
 - [x] repozytorium, `.gitignore`, środowisko wirtualne
 - [x] podstawowy projekt Django ze stroną startową
-- [x] szkielet pakietu `collector`
 - [x] konfiguracja PostgreSQL, migracje Django, panel admina (`/admin/`)
 - [x] modele danych: `Instrument` (akcja/kryptowaluta) i `Quote` (dzienne notowanie OHLCV)
       z ograniczeniami w bazie (unikalność instrument+dzień, spójność cen, nieujemny wolumen)
-- [ ] integracja z API finansowym
+- [x] collector: pobieranie dziennych notowań z Binance i Yahoo Finance do PostgreSQL
 - [ ] analiza danych (Pandas) i wykresy
+
+## Collector
+
+Pobiera dzienne notowania OHLCV i zapisuje je w tabelach aplikacji `market` (przez Django ORM).
+
+| Typ instrumentu | Źródło | Przykładowe symbole |
+|---|---|---|
+| `crypto` | Binance, publiczne API | `BTCUSDT`, `ETHUSDT` |
+| `stock`  | Yahoo Finance, endpoint wykresów (nieoficjalny) | `AAPL`, `MSFT`, `CDR.WA`, `PKO.WA` |
+
+```powershell
+python -m collector add BTCUSDT --type crypto     # nazwa, waluta i giełda pobierane z API
+python -m collector add CDR.WA --type stock
+python -m collector fetch                         # wszystkie aktywne instrumenty
+python -m collector fetch --symbol AAPL --days 30 # wybrane symbole, ostatnie 30 dni
+python -m collector list                          # instrumenty i liczba notowań
+```
+
+- Pierwsze pobranie obejmuje rok wstecz, kolejne zaczynają od ostatniego zapisanego dnia.
+  Ten dzień jest pobierany ponownie, bo mógł zostać zapisany w trakcie sesji.
+- Notowanie z istniejącym dniem jest nadpisywane, a notowanie niespójne (np. zamknięcie powyżej
+  maksimum) pomijane z ostrzeżeniem.
+- Błąd jednego instrumentu nie przerywa pozostałych. Kod wyjścia 1 oznacza, że coś się nie udało,
+  co przyda się przy uruchamianiu z Harmonogramu zadań Windows.
 
 ## Uruchomienie środowiska developerskiego (Windows)
 
@@ -75,11 +98,11 @@ python web\manage.py createsuperuser   # konto do panelu /admin/
 python web\manage.py runserver
 # -> http://127.0.0.1:8000/
 
-# 5. testy
-python web\manage.py test market dashboard
+# 5. testy (collector + aplikacje Django; tworzą tymczasową bazę test_marketanalyzer)
+python -m django test collector market dashboard --pythonpath web --settings marketanalyzer.settings
 
-# 6. collector (na razie tylko szkielet)
-python -m collector
+# 6. collector - patrz sekcja "Collector"
+python -m collector fetch
 ```
 
 Klucz `DJANGO_SECRET_KEY` można wygenerować poleceniem:
