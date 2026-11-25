@@ -8,11 +8,13 @@ from django.utils import timezone
 
 
 class Instrument(models.Model):
-    """Instrument finansowy (akcja lub kryptowaluta), dla którego collector pobiera notowania."""
+    """Instrument finansowy (akcja, kryptowaluta albo indeks), dla którego collector pobiera notowania."""
 
     class Type(models.TextChoices):
         STOCK = "stock", "akcja"
         CRYPTO = "crypto", "kryptowaluta"
+        # Indeks albo fundusz ETF odwzorowujący indeks - punkt odniesienia w porównaniach.
+        INDEX = "index", "indeks"
 
     # Symbol w zapisie dostawcy danych, np. AAPL, CDR.WA, BTC-USD.
     symbol = models.CharField("symbol", max_length=32)

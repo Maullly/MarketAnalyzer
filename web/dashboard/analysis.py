@@ -13,8 +13,9 @@ BOLLINGER_WINDOW = 20
 BOLLINGER_WIDTH = 2
 RSI_OVERBOUGHT = 70
 RSI_OVERSOLD = 30
+MACD_FAST, MACD_SLOW, MACD_SIGNAL = 12, 26, 9
 # Akcje notowane są w dni sesyjne, kryptowaluty codziennie - od tego zależy roczne skalowanie zmienności.
-PERIODS_PER_YEAR = {Instrument.Type.STOCK: 252, Instrument.Type.CRYPTO: 365}
+PERIODS_PER_YEAR = {Instrument.Type.STOCK: 252, Instrument.Type.INDEX: 252, Instrument.Type.CRYPTO: 365}
 # Zapas kalendarzowy na rozbieg wskaźników: SMA 50 potrzebuje 50 sesji, a wygładzanie Wildera w RSI
 # zbiega do wartości liczonej na pełnej historii dopiero po ok. 100 sesjach.
 WARMUP_DAYS = 150
@@ -49,7 +50,7 @@ class Summary:
 
 
 def quotes_frame(instrument: Instrument, start: date) -> pd.DataFrame:
-    """Zwraca notowania od `start` z OHLCV, stopą zwrotu, SMA, RSI i wstęgami Bollingera; indeks to data."""
+    """Zwraca notowania od `start` z OHLCV, stopą zwrotu, SMA, RSI, wstęgami Bollingera i MACD; indeks to data."""
     rows = (
         Quote.objects.filter(instrument=instrument, trade_date__gte=start - timedelta(days=WARMUP_DAYS))
         .order_by("trade_date")
@@ -64,7 +65,18 @@ def quotes_frame(instrument: Instrument, start: date) -> pd.DataFrame:
         df[f"sma_{window}"] = df["close"].rolling(window, min_periods=window).mean()
     df["rsi_14"] = rsi(df["close"], RSI_PERIOD)
     df["bb_upper"], df["bb_lower"] = bollinger_bands(df["close"], BOLLINGER_WINDOW, BOLLINGER_WIDTH)
+    df["macd"], df["macd_signal"], df["macd_hist"] = macd(df["close"])
     return df[df.index >= pd.Timestamp(start)]
+
+
+def macd(close: pd.Series, fast: int = MACD_FAST, slow: int = MACD_SLOW, signal: int = MACD_SIGNAL):
+    """Zwraca linię MACD (EMA szybka minus wolna), linię sygnału (EMA z MACD) i histogram (różnica obu)."""
+    def ema(series: pd.Series, span: int) -> pd.Series:
+        return series.ewm(span=span, adjust=False, min_periods=span).mean()
+
+    line = ema(close, fast) - ema(close, slow)
+    signal_line = ema(line.dropna(), signal).reindex(close.index)
+    return line, signal_line, line - signal_line
 
 
 def rsi(close: pd.Series, period: int = RSI_PERIOD) -> pd.Series:
@@ -129,3 +141,55 @@ def returns_correlation(closes: dict[str, pd.Series]) -> pd.DataFrame:
     # zwrotu akcji z poniedziałku obejmuje cały weekend, więc obie muszą liczyć ten sam odcinek czasu.
     common = pd.DataFrame(closes).dropna(how="any")
     return common.pct_change().iloc[1:].corr()
+
+
+@dataclass(frozen=True)
+class BenchmarkComparison:
+    """Porównanie instrumentu z punktem odniesienia na wspólnych dniach notowań; zwroty w procentach."""
+
+    normalized: pd.DataFrame
+    first_date: date
+    last_date: date
+    days: int
+    return_pct: float
+    benchmark_return_pct: float
+    beta: float | None
+    correlation: float | None
+
+    @property
+    def excess_pct(self) -> float:
+        """Różnica zwrotów instrumentu i punktu odniesienia w punktach procentowych."""
+        return self.return_pct - self.benchmark_return_pct
+
+
+def compare_with_benchmark(close: pd.Series, benchmark_close: pd.Series) -> BenchmarkComparison | None:
+    """Porównuje ceny zamknięcia z punktem odniesienia; None, gdy wspólnych notowań jest mniej niż dwa."""
+    # Tylko wspólne dni, żeby oba zwroty obejmowały ten sam odcinek czasu (np. akcja i kryptowaluta).
+    common = pd.DataFrame({"instrument": close, "benchmark": benchmark_close}).dropna()
+    if len(common) < 2:
+        return None
+    returns = common.pct_change().iloc[1:]
+    variance = returns["benchmark"].var()
+    enough = len(returns) > 2 and variance > 0
+    return BenchmarkComparison(
+        normalized=common / common.iloc[0] * 100,
+        first_date=common.index[0].date(),
+        last_date=common.index[-1].date(),
+        days=len(common),
+        return_pct=(common["instrument"].iloc[-1] / common["instrument"].iloc[0] - 1) * 100,
+        benchmark_return_pct=(common["benchmark"].iloc[-1] / common["benchmark"].iloc[0] - 1) * 100,
+        beta=float(returns["instrument"].cov(returns["benchmark"]) / variance) if enough else None,
+        correlation=float(returns["instrument"].corr(returns["benchmark"])) if enough else None,
+    )
+
+
+def default_benchmark(instrument: Instrument, candidates: list[Instrument]) -> Instrument | None:
+    """Wybiera domyślny punkt odniesienia: dla kryptowaluty BTC, dla akcji indeks w tej samej walucie."""
+    others = [c for c in candidates if c.pk != instrument.pk]
+    if instrument.instrument_type == Instrument.Type.CRYPTO:
+        return next((c for c in others if c.symbol.startswith("BTC") and c.instrument_type == Instrument.Type.CRYPTO), None)
+    if instrument.instrument_type == Instrument.Type.STOCK:
+        return next(
+            (c for c in others if c.instrument_type == Instrument.Type.INDEX and c.currency == instrument.currency), None
+        )
+    return None

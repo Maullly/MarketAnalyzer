@@ -304,7 +304,7 @@ class ExportTests(TestCase):
         self.assertEqual(
             lines[0],
             "data;otwarcie;maksimum;minimum;zamkniecie;wolumen;stopa_zwrotu_proc;sma_20;sma_50;"
-            "bollinger_gorna;bollinger_dolna;rsi_14",
+            "bollinger_gorna;bollinger_dolna;rsi_14;macd;macd_sygnal;macd_histogram",
         )
         self.assertIn(";100,5;1105,25;95,0;", lines[1])
         self.assertEqual(len(lines) - 1, 31)
@@ -410,8 +410,97 @@ class IndicatorViewTests(TestCase):
         response = self.detail(bb="0", chart="line", days=90)
         self.assertNotContains(response, '"legendgroup":"bollinger"')
         self.assertContains(response, "?days=30&amp;chart=line&amp;bb=0")
-        self.assertEqual(response.context["bands_toggle_url"], "?days=90&chart=line&bb=1")
+        self.assertEqual(response.context["bands_toggle_url"], "?days=90&chart=line&bb=1&vs=none")
 
     def test_overview_shows_rsi_column(self):
         """Przegląd ma kolumnę RSI 14."""
         self.assertContains(self.client.get(reverse("dashboard:index")), "<th>RSI 14</th>", html=True)
+
+
+class MacdAndBenchmarkTests(SimpleTestCase):
+    def test_macd_of_constant_price_is_zero(self):
+        """Przy stałej cenie obie średnie są równe, więc MACD, sygnał i histogram wynoszą zero."""
+        line, signal, hist = analysis.macd(pd.Series([50.0] * 60))
+        self.assertAlmostEqual(line.iloc[-1], 0)
+        self.assertAlmostEqual(signal.iloc[-1], 0)
+        self.assertAlmostEqual(hist.iloc[-1], 0)
+
+    def test_macd_of_linear_trend_converges_to_ema_lag_difference(self):
+        """Przy liniowym wzroście MACD dąży do różnicy opóźnień średnich: (26 - 12) / 2 = 7 przyrostów dziennych."""
+        line, signal, hist = analysis.macd(pd.Series([float(i) for i in range(400)]))
+        self.assertAlmostEqual(line.iloc[-1], 7.0, places=4)
+        self.assertAlmostEqual(hist.iloc[-1], 0.0, places=4)
+        self.assertTrue(line.iloc[:25].isna().all())
+
+    def test_benchmark_beta_of_doubled_returns_is_two(self):
+        """Instrument o podwojonych dziennych zwrotach ma betę 2 i korelację 1 względem punktu odniesienia."""
+        bench_returns = [0.01, -0.02, 0.015, 0.005, -0.01, 0.02, -0.005]
+        bench, inst = [100.0], [100.0]
+        for r in bench_returns:
+            bench.append(bench[-1] * (1 + r))
+            inst.append(inst[-1] * (1 + 2 * r))
+        index = pd.date_range("2026-01-01", periods=len(bench), freq="D")
+        result = analysis.compare_with_benchmark(pd.Series(inst, index=index), pd.Series(bench, index=index))
+        self.assertAlmostEqual(result.beta, 2.0)
+        self.assertAlmostEqual(result.correlation, 1.0)
+        self.assertEqual(list(result.normalized.iloc[0]), [100.0, 100.0])
+
+    def test_benchmark_uses_only_common_days(self):
+        """Porównanie liczy zwroty tylko z dni wspólnych, a bez wspólnych notowań zwraca None."""
+        crypto = frame([100.0, 200.0, 110.0, 121.0])["close"]
+        stock = crypto.drop(crypto.index[1]) / 10
+        result = analysis.compare_with_benchmark(crypto, stock)
+        self.assertEqual(result.days, 3)
+        self.assertAlmostEqual(result.return_pct, 21.0)
+        self.assertAlmostEqual(result.excess_pct, 0.0)
+        self.assertIsNone(analysis.compare_with_benchmark(crypto.iloc[:1], stock))
+
+    def test_default_benchmark_rules(self):
+        """Domyślnie: dla akcji indeks w tej samej walucie, dla kryptowaluty BTC, dla indeksu brak."""
+        def make(pk, symbol, kind, currency="USD"):
+            return Instrument(pk=pk, symbol=symbol, name=symbol, instrument_type=kind, currency=currency)
+
+        spx = make(1, "^GSPC", Instrument.Type.INDEX)
+        wig = make(2, "ETFBW20TR.WA", Instrument.Type.INDEX, "PLN")
+        btc = make(3, "BTCUSDT", Instrument.Type.CRYPTO, "USDT")
+        candidates = [spx, wig, btc]
+        self.assertEqual(analysis.default_benchmark(make(4, "CDR.WA", "stock", "PLN"), candidates), wig)
+        self.assertEqual(analysis.default_benchmark(make(5, "AAPL", "stock"), candidates), spx)
+        self.assertEqual(analysis.default_benchmark(make(6, "ETHUSDT", "crypto", "USDT"), candidates), btc)
+        self.assertIsNone(analysis.default_benchmark(btc, candidates))
+        self.assertIsNone(analysis.default_benchmark(spx, candidates))
+
+
+class BenchmarkViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        today = timezone.localdate()
+        cls.stock = Instrument.objects.create(symbol="AAA", name="AAA", instrument_type="stock", currency="USD")
+        cls.index = Instrument.objects.create(symbol="^IDX", name="Indeks", instrument_type="index", currency="USD")
+        for instrument, base in ((cls.stock, 100), (cls.index, 1000)):
+            Quote.objects.bulk_create(
+                Quote(
+                    instrument=instrument, trade_date=today - datetime.timedelta(days=d), open=Decimal(base),
+                    high=Decimal(base * 2), low=Decimal(base // 2), close=Decimal(base + (d % 5)),
+                    volume=Decimal(10), source="test",
+                )
+                for d in range(120)
+            )
+
+    def detail(self, **params):
+        return self.client.get(reverse("dashboard:instrument_detail", args=[self.stock.pk]), params)
+
+    def test_default_benchmark_comparison_and_macd_are_shown(self):
+        """Strona akcji porównuje ją domyślnie z indeksem w tej samej walucie i pokazuje MACD."""
+        response = self.detail(days=90)
+        self.assertEqual(response.context["benchmark"], self.index)
+        self.assertIsNotNone(response.context["comparison"].beta)
+        self.assertContains(response, "Zmiana ^IDX")
+        self.assertContains(response, "<h2>MACD (12, 26, 9)</h2>", html=True)
+
+    def test_benchmark_can_be_turned_off_and_choice_survives_period_change(self):
+        """Wybór braku porównania wyłącza je, a linki okresu zachowują ten wybór."""
+        response = self.detail(vs="none", days=90)
+        self.assertIsNone(response.context["benchmark"])
+        self.assertNotIn("comparison", response.context)
+        self.assertContains(response, "vs=none")

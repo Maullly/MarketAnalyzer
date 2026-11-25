@@ -73,10 +73,10 @@ def _html(fig: go.Figure) -> str:
     return fig.to_html(full_html=False, include_plotlyjs=False, config=CONFIG)
 
 
-def _end_label(fig: go.Figure, series: pd.Series, text: str) -> None:
+def _end_label(fig: go.Figure, series: pd.Series, text: str, yshift: int = 0) -> None:
     fig.add_annotation(
         x=series.index[-1], y=series.iloc[-1], text=text, showarrow=False,
-        xanchor="left", xshift=6, font={"color": TEXT_PRIMARY, "size": 11},
+        xanchor="left", xshift=6, yshift=yshift, font={"color": TEXT_PRIMARY, "size": 11},
     )
 
 
@@ -177,6 +177,59 @@ def rsi_chart(df: pd.DataFrame, skip_weekends: bool = False) -> str:
     _layout(fig, height=220, legend=False)
     fig.update_layout(margin={"r": 90})
     return _html(fig)
+
+
+def macd_chart(df: pd.DataFrame, fmt: str, skip_weekends: bool = False) -> str:
+    """Wykres MACD (12, 26, 9): histogram różnicy oraz linie MACD i sygnału na wspólnej osi."""
+    data = df[["macd", "macd_signal", "macd_hist"]].dropna()
+    fig = go.Figure()
+    # Kolory histogramu jak przy świecach: zielony nad zerem, czerwony pod zerem; znak widać też po położeniu.
+    # Histogram ma dwa kolory, więc nie trafia do legendy (pokazałaby tylko jeden) - opisuje go tekst nad wykresem.
+    fig.add_trace(go.Bar(
+        x=data.index, y=data["macd_hist"], name="Histogram", showlegend=False,
+        marker={"color": [UP if v >= 0 else DOWN for v in data["macd_hist"]], "line": {"width": 0}},
+        hovertemplate=f"Histogram: %{{y:{fmt}}}<extra></extra>",
+    ))
+    for column, label, color in (("macd", "MACD", SMA_COLORS["sma_20"]), ("macd_signal", "Sygnał", SMA_COLORS["sma_50"])):
+        fig.add_trace(go.Scatter(
+            x=data.index, y=data[column], name=label, mode="lines", line={"color": color, "width": 2},
+            hovertemplate=f"{label}: %{{y:{fmt}}}<extra></extra>",
+        ))
+    fig.add_hline(y=0, line={"color": AXIS, "width": 1})
+    fig.update_layout(hovermode="x unified", bargap=0.2)
+    fig.update_yaxes(tickformat=fmt.replace("f", "~f"))
+    _date_axis(fig, skip_weekends)
+    return _html(_layout(fig, height=260))
+
+
+def benchmark_chart(normalized: pd.DataFrame, symbol: str, benchmark_symbol: str, skip_weekends: bool) -> str:
+    """Wykres instrumentu i punktu odniesienia przeskalowanych do 100 na pierwszym wspólnym notowaniu."""
+    fig = go.Figure()
+    # Instrument ma kolor, punkt odniesienia jest wyciszony na szaro - uwaga zostaje na instrumencie.
+    series = (("benchmark", benchmark_symbol, TEXT_SECONDARY), ("instrument", symbol, SERIES_COLORS[0]))
+    shifts = _label_shifts(normalized.iloc[-1], normalized.max().max() - normalized.min().min())
+    for column, label, color in series:
+        line = normalized[column]
+        fig.add_trace(go.Scatter(
+            x=line.index, y=line, name=label, mode="lines", line={"color": color, "width": 2},
+            hovertemplate=f"{label}: %{{y:,.1f}}<extra></extra>",
+        ))
+        _end_label(fig, line, label, shifts[column])
+    fig.add_hline(y=100, line={"color": AXIS, "width": 1})
+    fig.update_layout(hovermode="x unified", yaxis_title="wartość (start = 100)")
+    _date_axis(fig, skip_weekends)
+    _layout(fig, height=360)
+    fig.update_layout(margin={"r": 90})
+    return _html(fig)
+
+
+def _label_shifts(last: pd.Series, value_range: float) -> dict[str, int]:
+    """Rozsuwa w pionie podpisy końców dwóch linii, gdy kończą się zbyt blisko siebie."""
+    shifts = {name: 0 for name in last.index}
+    if value_range > 0 and abs(last.iloc[0] - last.iloc[1]) < value_range * 0.05:
+        higher, lower = last.sort_values(ascending=False).index
+        shifts[higher], shifts[lower] = 7, -7
+    return shifts
 
 
 def volume_chart(df: pd.DataFrame, skip_weekends: bool = False) -> str:

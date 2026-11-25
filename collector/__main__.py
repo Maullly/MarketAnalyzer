@@ -20,8 +20,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     add = commands.add_parser("add", help="dodaj instrument (nazwa, waluta i giełda z API)")
-    add.add_argument("symbol", help="symbol dostawcy, np. AAPL, CDR.WA, BTCUSDT")
-    add.add_argument("--type", required=True, choices=["stock", "crypto"], dest="instrument_type")
+    add.add_argument("symbol", help="symbol dostawcy, np. AAPL, CDR.WA, BTCUSDT, ^GSPC")
+    add.add_argument("--type", required=True, choices=["stock", "crypto", "index"], dest="instrument_type")
     add.add_argument("--name", help="własna nazwa zamiast nazwy z API")
 
     fetch = commands.add_parser("fetch", help="pobierz notowania aktywnych instrumentów")

@@ -119,6 +119,19 @@ def index(request):
     return render(request, "dashboard/index.html", context)
 
 
+def _benchmark_choice(request, instrument: Instrument) -> tuple[list[Instrument], Instrument | None]:
+    """Zwraca możliwe punkty odniesienia (najpierw indeksy) i wybrany: z parametru `vs` albo domyślny."""
+    candidates = sorted(
+        Instrument.objects.filter(is_active=True).exclude(pk=instrument.pk),
+        key=lambda i: (i.instrument_type != Instrument.Type.INDEX, i.symbol),
+    )
+    vs = request.GET.get("vs", "")
+    if vs == "none":
+        return candidates, None
+    chosen = next((c for c in candidates if str(c.pk) == vs), None)
+    return candidates, chosen or analysis.default_benchmark(instrument, candidates)
+
+
 def instrument_detail(request, pk: int):
     """Zwraca analizę jednego instrumentu: statystyki, wykres ceny ze średnimi i wykres wolumenu."""
     instrument = get_object_or_404(Instrument, pk=pk)
@@ -128,10 +141,12 @@ def instrument_detail(request, pk: int):
     style = request.GET.get("chart")
     style = style if style in charts.CHART_STYLES else charts.CHART_STYLES[0]
     bands = request.GET.get("bb") != "0"
-    skip_weekends = instrument.instrument_type == Instrument.Type.STOCK
+    skip_weekends = instrument.instrument_type != Instrument.Type.CRYPTO
+    benchmarks, benchmark = _benchmark_choice(request, instrument)
+    vs = str(benchmark.pk) if benchmark else "none"
 
     def query(**changes) -> str:
-        params = {"days": days, "chart": style, "bb": int(bands)} | changes
+        params = {"days": days, "chart": style, "bb": int(bands), "vs": vs} | changes
         return "?" + urlencode(params)
 
     context = {
@@ -140,8 +155,10 @@ def instrument_detail(request, pk: int):
         "periods": PERIODS,
         "style": style,
         "bands": bands,
+        "benchmarks": benchmarks,
+        "benchmark": benchmark,
         # Linki filtrów zmieniają jeden parametr i zachowują pozostałe ustawienia widoku.
-        "period_suffix": "&" + urlencode({"chart": style, "bb": int(bands)}),
+        "period_suffix": "&" + urlencode({"chart": style, "bb": int(bands), "vs": vs}),
         "style_urls": {name: query(chart=name) for name in charts.CHART_STYLES},
         "bands_toggle_url": query(bb=int(not bands)),
     }
@@ -150,9 +167,21 @@ def instrument_detail(request, pk: int):
             summary=analysis.summarize(df, analysis.PERIODS_PER_YEAR[instrument.instrument_type]),
             price_chart=charts.price_chart(df, instrument.currency, style, skip_weekends, bands),
             rsi_chart=charts.rsi_chart(df, skip_weekends),
+            macd_chart=charts.macd_chart(df, charts.price_format(df["close"]), skip_weekends),
             volume_chart=charts.volume_chart(df, skip_weekends),
             plotly_js_url=charts.PLOTLY_JS_URL,
         )
+        if benchmark:
+            benchmark_df = analysis.quotes_frame(benchmark, timezone.localdate() - timedelta(days=days))
+            comparison = (
+                analysis.compare_with_benchmark(df["close"], benchmark_df["close"]) if not benchmark_df.empty else None
+            )
+            context["comparison"] = comparison
+            if comparison:
+                both_crypto = Instrument.Type.CRYPTO == instrument.instrument_type == benchmark.instrument_type
+                context["benchmark_chart"] = charts.benchmark_chart(
+                    comparison.normalized, instrument.symbol, benchmark.symbol, skip_weekends=not both_crypto
+                )
     return render(request, "dashboard/instrument_detail.html", context)
 
 

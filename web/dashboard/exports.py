@@ -36,6 +36,9 @@ QUOTE_COLUMNS = {
     "bb_upper": "bollinger_gorna",
     "bb_lower": "bollinger_dolna",
     "rsi_14": "rsi_14",
+    "macd": "macd",
+    "macd_signal": "macd_sygnal",
+    "macd_hist": "macd_histogram",
 }
 
 
@@ -45,9 +48,10 @@ def csv_format(name: str | None) -> CsvFormat:
 
 
 def quotes_table(df: pd.DataFrame) -> pd.DataFrame:
-    """Zwraca tabelę notowań do eksportu: data, OHLCV, stopa zwrotu w procentach, SMA, wstęgi Bollingera i RSI."""
+    """Zwraca tabelę notowań do eksportu: data, OHLCV, stopa zwrotu w procentach, SMA, wstęgi Bollingera, RSI i MACD."""
     table = df.assign(return_pct=df["return"] * 100)[list(QUOTE_COLUMNS)]
-    table = table.round({"return_pct": 4, "sma_20": 8, "sma_50": 8, "bb_upper": 8, "bb_lower": 8, "rsi_14": 2})
+    table = table.round({"return_pct": 4, "sma_20": 8, "sma_50": 8, "bb_upper": 8, "bb_lower": 8, "rsi_14": 2,
+                         "macd": 8, "macd_signal": 8, "macd_hist": 8})
     table.index = table.index.strftime("%Y-%m-%d")
     table.index.name = "data"
     return table.rename(columns=QUOTE_COLUMNS)

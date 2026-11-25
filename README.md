@@ -57,7 +57,7 @@ Etap 1 - szkielet projektu:
 | Strona | Zawartość |
 |---|---|
 | `/` przegląd | wybór instrumentów, tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
-| `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, wykres RSI, wolumen dzienny, pobranie danych tego instrumentu |
+| `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, porównanie z indeksem, wykresy RSI i MACD, wolumen dzienny, pobranie danych tego instrumentu |
 | `/instruments/` | dodawanie instrumentów (z automatycznym pobraniem roku historii), ukrywanie i usuwanie |
 
 - Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
@@ -81,6 +81,11 @@ Statystyki (`web/dashboard/analysis.py`):
 - **wstęgi Bollingera (20, 2σ)** - SMA 20 plus/minus dwa odchylenia standardowe (populacji) z 20 dni;
   wskaźniki liczone są z 150-dniowym zapasem historii przed okresem, żeby zgadzały się z wartościami
   liczonymi na pełnej historii,
+- **MACD (12, 26, 9)** - różnica średnich wykładniczych z 12 i 26 dni, linia sygnału (EMA 9 z MACD) i histogram,
+- **porównanie z punktem odniesienia** - zwrot instrumentu i indeksu, różnica w punktach procentowych,
+  beta (kowariancja dziennych zwrotów / wariancja zwrotów indeksu) i korelacja, liczone na wspólnych dniach.
+  Domyślny punkt odniesienia: dla akcji indeks w tej samej walucie, dla kryptowalut BTC; można wybrać dowolny
+  aktywny instrument albo wyłączyć porównanie,
 - **korelacja** - liczona tylko na dniach, w których notowane są wszystkie instrumenty
   (kryptowaluty mają też weekendy).
 
@@ -92,6 +97,15 @@ Pobiera dzienne notowania OHLCV i zapisuje je w tabelach aplikacji `market` (prz
 |---|---|---|
 | `crypto` | Binance, publiczne API | `BTCUSDT`, `ETHUSDT` |
 | `stock`  | Yahoo Finance, endpoint wykresów (nieoficjalny) | `AAPL`, `MSFT`, `CDR.WA`, `PKO.WA` |
+| `index`  | Yahoo Finance, jak akcje | `^GSPC` (S&P 500), `^NDX` (NASDAQ-100), `ETFBW20TR.WA` |
+
+Yahoo nie udostępnia historii polskich indeksów (WIG20, WIG - tylko bieżący dzień), dlatego jako punkt
+odniesienia dla GPW służy fundusz Beta ETF WIG20TR (`ETFBW20TR.WA`), który odwzorowuje WIG20 z dywidendami:
+
+```powershell
+python -m collector add ^GSPC --type index
+python -m collector add ETFBW20TR.WA --type index --name "WIG20TR (Beta ETF WIG20TR)"
+```
 
 ```powershell
 python -m collector add BTCUSDT --type crypto     # nazwa, waluta i giełda pobierane z API

@@ -9,6 +9,7 @@ from .yahoo import YahooProvider
 PROVIDERS: dict[str, Provider] = {
     "crypto": BinanceProvider(),
     "stock": YahooProvider(),
+    "index": YahooProvider(),
 }
 
 __all__ = ["PROVIDERS", "Bar", "InstrumentInfo", "Provider", "ProviderError"]

@@ -14,9 +14,7 @@ def price(value):
     return number_format(value, decimals, force_grouping=True)
 
 
-@register.filter
-def signed_pct(value, decimals: int = 2):
-    """Zmiana procentowa ze znakiem i strzałką (kierunek czytelny także bez koloru); pusta wartość to kreska."""
+def _signed(value, decimals: int, unit: str):
     if value is None:
         return "–"
     if value > 0:
@@ -26,5 +24,17 @@ def signed_pct(value, decimals: int = 2):
     else:
         css, arrow, sign = "flat", "", ""
     return format_html(
-        '<span class="delta {}">{} {}{}%</span>', css, arrow, sign, number_format(abs(value), decimals)
+        '<span class="delta {}">{} {}{}{}</span>', css, arrow, sign, number_format(abs(value), decimals), unit
     )
+
+
+@register.filter
+def signed_pct(value, decimals: int = 2):
+    """Zmiana procentowa ze znakiem i strzałką (kierunek czytelny także bez koloru); pusta wartość to kreska."""
+    return _signed(value, decimals, "%")
+
+
+@register.filter
+def signed_pp(value, decimals: int = 2):
+    """Różnica w punktach procentowych ze znakiem i strzałką; pusta wartość to kreska."""
+    return _signed(value, decimals, " p.p.")

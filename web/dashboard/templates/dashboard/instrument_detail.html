@@ -36,7 +36,7 @@
         <div class="stat"><div class="label">RSI 14</div><div class="value">{% if summary.rsi is not None %}{{ summary.rsi|floatformat:1 }} <span class="rsi-zone">{{ summary.rsi_zone }}</span>{% else %}–{% endif %}</div></div>
     </section>
     <p class="export-links" style="margin-top: 12px">
-        Pobierz notowania z tego okresu (ze stopą zwrotu, średnimi, wstęgami Bollingera i RSI):
+        Pobierz notowania z tego okresu (ze stopą zwrotu, średnimi, wstęgami Bollingera, RSI i MACD):
         <a href="{% url 'dashboard:export_quotes' instrument.pk %}?days={{ days }}&amp;format=excel" download>CSV (Excel)</a>
         · <a href="{% url 'dashboard:export_quotes' instrument.pk %}?days={{ days }}&amp;format=standard" download>CSV (standardowy)</a>
     </p>
@@ -58,10 +58,62 @@
         {% endif %}
         {{ price_chart|safe }}
     </section>
+    <section class="card" id="porownanie">
+        <div class="toolbar">
+            <h2>Porównanie z punktem odniesienia</h2>
+            <form method="get" action="#porownanie" class="benchmark-form">
+                <input type="hidden" name="days" value="{{ days }}">
+                <input type="hidden" name="chart" value="{{ style }}">
+                <input type="hidden" name="bb" value="{{ bands|yesno:'1,0' }}">
+                <label>Porównaj z
+                    <select name="vs" onchange="this.form.submit()">
+                        <option value="none"{% if not benchmark %} selected{% endif %}>– brak –</option>
+                        {% for candidate in benchmarks %}
+                            <option value="{{ candidate.pk }}"{% if benchmark and candidate.pk == benchmark.pk %} selected{% endif %}>
+                                {{ candidate.symbol }} ({{ candidate.get_instrument_type_display }}) {{ candidate.name|truncatechars:30 }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <noscript><button type="submit" class="button small secondary">Pokaż</button></noscript>
+            </form>
+        </div>
+        {% if comparison %}
+            <p class="subtitle" style="margin: 0 0 12px">
+                Wspólne dni notowań {{ comparison.first_date|date:"Y-m-d" }} – {{ comparison.last_date|date:"Y-m-d" }} ({{ comparison.days }}).
+                Beta powyżej 1 oznacza, że instrument zwykle porusza się mocniej niż {{ benchmark.symbol }}, poniżej 1 - słabiej.
+            </p>
+            <div class="stats" aria-label="Wyniki porównania">
+                <div class="stat"><div class="label">Zmiana {{ instrument.symbol }}</div><div class="value">{{ comparison.return_pct|signed_pct }}</div></div>
+                <div class="stat"><div class="label">Zmiana {{ benchmark.symbol }}</div><div class="value">{{ comparison.benchmark_return_pct|signed_pct }}</div></div>
+                <div class="stat"><div class="label">Różnica</div><div class="value">{{ comparison.excess_pct|signed_pp }}</div></div>
+                <div class="stat"><div class="label">Beta</div><div class="value">{% if comparison.beta is not None %}{{ comparison.beta|floatformat:2 }}{% else %}–{% endif %}</div></div>
+                <div class="stat"><div class="label">Korelacja dziennych zwrotów</div><div class="value">{% if comparison.correlation is not None %}{{ comparison.correlation|floatformat:2 }}{% else %}–{% endif %}</div></div>
+            </div>
+            {{ benchmark_chart|safe }}
+        {% elif benchmark %}
+            <p class="empty">{{ benchmark.symbol }} nie ma wspólnych notowań z {{ instrument.symbol }} w tym okresie. Pobierz dane albo wybierz inny punkt odniesienia.</p>
+        {% else %}
+            <p class="empty">
+                Wybierz instrument do porównania. Indeksy dodasz na stronie
+                <a href="{% url 'dashboard:instrument_list' %}">Instrumenty</a> z typem „indeks”, np. <code>^GSPC</code> (S&amp;P 500)
+                albo <code>ETFBW20TR.WA</code> (ETF na WIG20).
+            </p>
+        {% endif %}
+    </section>
+
     <section class="card">
         <h2>RSI 14</h2>
         <p class="subtitle" style="margin: 0">Wskaźnik siły względnej (0–100) z 14 dni. Powyżej 70 rynek uznaje się za wykupiony, poniżej 30 za wyprzedany.</p>
         {{ rsi_chart|safe }}
+    </section>
+    <section class="card">
+        <h2>MACD (12, 26, 9)</h2>
+        <p class="subtitle" style="margin: 0">
+            Linia MACD to różnica średnich wykładniczych z 12 i 26 dni, a linia sygnału - jej średnia z 9 dni.
+            Przecięcie sygnału od dołu bywa odczytywane jako sygnał kupna, od góry - sprzedaży. Histogram pokazuje różnicę obu linii: zielony nad zerem, czerwony pod zerem.
+        </p>
+        {{ macd_chart|safe }}
     </section>
     <section class="card">
         <h2>Wolumen dzienny</h2>
