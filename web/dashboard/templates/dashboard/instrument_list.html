@@ -6,6 +6,8 @@
 <h1>Instrumenty</h1>
 <p class="subtitle">Spółki i kryptowaluty, dla których collector pobiera notowania.</p>
 
+{% include "dashboard/_fetch_status.html" %}
+
 <section class="card">
     <h2>Dodaj instrument</h2>
     <form method="post" action="{% url 'dashboard:instrument_add' %}" class="add-form" data-busy="Dodawanie i pobieranie historii…">
@@ -34,6 +36,7 @@
                     <th class="text">Waluta</th>
                     <th>Notowania</th>
                     <th>Ostatnie notowanie</th>
+                    <th>Ostatnio pobrano</th>
                     <th class="text">Status</th>
                     <th><span class="muted">Akcje</span></th>
                 </tr>
@@ -51,6 +54,7 @@
                         <td class="text">{{ instrument.currency }}</td>
                         <td>{{ instrument.count }}</td>
                         <td>{{ instrument.last|date:"Y-m-d"|default:"–" }}</td>
+                        <td>{{ instrument.fetched|date:"Y-m-d H:i"|default:"–" }}</td>
                         <td class="text">{% if instrument.is_active %}aktywny{% else %}ukryty{% endif %}</td>
                         <td>
                             <div class="actions">
@@ -73,6 +77,43 @@
         <p class="subtitle" style="margin: 12px 0 0">Ukryty instrument nie pojawia się na przeglądzie i nie jest pobierany, ale zachowuje swoje notowania.</p>
     {% else %}
         <p class="empty">Brak instrumentów - dodaj pierwszy formularzem powyżej.</p>
+    {% endif %}
+</section>
+
+<section class="card" id="historia">
+    <h2>Historia pobrań</h2>
+    {% if history %}
+        <div class="table-scroll">
+            <table>
+                <thead>
+                <tr>
+                    <th>Rozpoczęto</th>
+                    <th class="text">Źródło</th>
+                    <th class="text">Wynik</th>
+                    <th>Instrumenty</th>
+                    <th>Zapisane notowania</th>
+                    <th>Czas</th>
+                    <th class="text">Błędy</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for run in history %}
+                    <tr>
+                        <td>{{ run.started_at|date:"Y-m-d H:i" }}</td>
+                        <td class="text">{{ run.get_trigger_display }}</td>
+                        <td class="text">{% include "dashboard/_run_status.html" %}</td>
+                        <td>{{ run.instruments_ok }} / {{ run.instruments_ok|add:run.instruments_failed }}</td>
+                        <td>{{ run.quotes_saved }}</td>
+                        <td>{% if run.finished_at %}{{ run.duration_seconds|floatformat:0 }} s{% else %}–{% endif %}</td>
+                        <td class="text errors">{{ run.errors|linebreaksbr|default:"–" }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="subtitle" style="margin: 12px 0 0">Pokazano najwyżej 10 ostatnich pobrań. Pełna historia jest w panelu administracyjnym (<code>/admin/</code>).</p>
+    {% else %}
+        <p class="empty">Nie było jeszcze żadnego pobrania zapisanego w historii.</p>
     {% endif %}
 </section>
 {% endblock %}

@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
-from market.models import Instrument
+from market.models import FetchRun, Instrument
 
 from . import analysis, charts
 from .collector_runner import RunResult, run_collector
@@ -17,6 +17,19 @@ PERIODS = [30, 90, 180, 365]
 DEFAULT_PERIOD = 180
 SELECTION_SESSION_KEY = "selected_instruments"
 MESSAGE_LEVELS = {"INFO": messages.SUCCESS, "WARNING": messages.WARNING, "ERROR": messages.ERROR}
+
+
+# Harmonogram uruchamia pobieranie codziennie, więc brak przebiegu dłużej niż dobę z zapasem oznacza problem.
+SCHEDULE_OVERDUE_AFTER = timedelta(hours=26)
+HISTORY_SIZE = 10
+
+
+def _fetch_status() -> dict:
+    """Zwraca ostatni przebieg pobierania oraz informację, czy harmonogram działa regularnie."""
+    last_run = FetchRun.objects.first()
+    last_scheduled = FetchRun.objects.filter(trigger=FetchRun.Trigger.SCHEDULE).first()
+    overdue = last_scheduled is not None and timezone.now() - last_scheduled.started_at > SCHEDULE_OVERDUE_AFTER
+    return {"last_run": last_run, "last_scheduled": last_scheduled, "schedule_overdue": overdue}
 
 
 def _period(request) -> int:
@@ -79,6 +92,7 @@ def index(request):
             closes[instrument.symbol] = df["close"]
 
     context = {
+        **_fetch_status(),
         "days": days,
         "periods": PERIODS,
         "rows": rows,
@@ -119,11 +133,18 @@ def instrument_list(request):
     """Zwraca listę wszystkich instrumentów z liczbą notowań oraz formularz dodania nowego."""
     colors = _instrument_colors()
     instruments = list(
-        Instrument.objects.annotate(count=Count("quotes"), last=Max("quotes__trade_date")).order_by("-is_active", "symbol")
+        Instrument.objects.annotate(
+            count=Count("quotes"), last=Max("quotes__trade_date"), fetched=Max("quotes__fetched_at")
+        ).order_by("-is_active", "symbol")
     )
     for instrument in instruments:
         instrument.color = colors.get(instrument.pk)
-    return render(request, "dashboard/instrument_list.html", {"instruments": instruments, "form": AddInstrumentForm()})
+    return render(request, "dashboard/instrument_list.html", {
+        **_fetch_status(),
+        "instruments": instruments,
+        "form": AddInstrumentForm(),
+        "history": FetchRun.objects.all()[:HISTORY_SIZE],
+    })
 
 
 @require_POST
@@ -140,7 +161,7 @@ def instrument_add(request):
     result = run_collector("add", symbol, "--type", instrument_type)
     _report(request, result)
     if result.ok:
-        _report(request, run_collector("fetch", "--symbol", symbol))
+        _report(request, run_collector("fetch", "--symbol", symbol, "--trigger", "web"))
     return redirect("dashboard:instrument_list")
 
 
@@ -169,6 +190,6 @@ def instrument_delete(request, pk: int):
 def fetch_quotes(request):
     """Pobiera najnowsze notowania wszystkich aktywnych instrumentów albo jednego, gdy podano `symbol`."""
     symbol = request.POST.get("symbol", "").strip()
-    args = ["fetch", "--symbol", symbol] if symbol else ["fetch"]
+    args = ["fetch", "--trigger", "web"] + (["--symbol", symbol] if symbol else [])
     _report(request, run_collector(*args))
     return _redirect_back(request, reverse("dashboard:index"))

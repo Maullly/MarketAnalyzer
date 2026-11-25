@@ -118,6 +118,15 @@ powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 uninstall         
   przy najbliższej okazji.
 - Zadanie widać też w graficznym Harmonogramie zadań (`taskschd.msc`), w folderze `MarketAnalyzer`.
 
+### Historia pobrań
+
+Każde `fetch` zapisuje przebieg w tabeli `market_fetchrun`: źródło (`--trigger schedule|web|cli`),
+wynik (sukces, częściowy, błąd), liczbę instrumentów i notowań oraz treść błędów.
+- Przegląd i strona „Instrumenty” pokazują ostatnie pobranie, a „Instrumenty” także 10 ostatnich przebiegów
+  i czas ostatniego pobrania każdego instrumentu.
+- Gdy harmonogram nie pobierał danych od ponad 26 godzin, strona wyświetla ostrzeżenie.
+- Przebieg bez zakończenia starszy niż 30 minut jest oznaczany jako przerwany.
+
 ## Uruchomienie środowiska developerskiego (Windows)
 
 ```powershell

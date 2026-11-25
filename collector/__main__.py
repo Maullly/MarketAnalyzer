@@ -27,6 +27,10 @@ def build_parser() -> argparse.ArgumentParser:
     fetch = commands.add_parser("fetch", help="pobierz notowania aktywnych instrumentów")
     fetch.add_argument("--symbol", nargs="+", help="tylko wskazane symbole")
     fetch.add_argument("--days", type=int, help="pobierz ostatnie N dni zamiast od ostatniego zapisanego")
+    fetch.add_argument(
+        "--trigger", choices=["schedule", "web", "cli"], default="cli",
+        help="kto uruchamia pobranie (zapisywane w historii pobrań)",
+    )
 
     commands.add_parser("list", help="pokaż instrumenty i liczbę notowań")
     return parser
@@ -41,7 +45,7 @@ def cmd_add(args) -> int:
 
 
 def cmd_fetch(args) -> int:
-    from market.models import Instrument
+    from market.models import FetchRun, Instrument
 
     from .service import collect
 
@@ -52,20 +56,32 @@ def cmd_fetch(args) -> int:
         log.warning("Brak aktywnych instrumentów do pobrania. Dodaj je poleceniem: python -m collector add")
         return 1
 
-    failures = 0
-    for instrument in instruments:
-        # Błąd jednego instrumentu nie przerywa pobierania pozostałych.
-        try:
-            result = collect(instrument, args.days)
-        except ProviderError as exc:
-            failures += 1
-            log.error("%s: %s", instrument.symbol, exc)
-            continue
-        log.info(
-            "%s: od %s zapisano notowań: %d, pominięto niespójnych: %d",
-            instrument.symbol, result.start, result.saved, result.skipped,
-        )
-    return 1 if failures else 0
+    run = FetchRun.objects.create(trigger=args.trigger)
+    errors: list[str] = []
+    try:
+        for instrument in instruments:
+            # Błąd jednego instrumentu nie przerywa pobierania pozostałych.
+            try:
+                result = collect(instrument, args.days)
+            except ProviderError as exc:
+                run.instruments_failed += 1
+                errors.append(f"{instrument.symbol}: {exc}")
+                log.error("%s: %s", instrument.symbol, exc)
+                continue
+            run.instruments_ok += 1
+            run.quotes_saved += result.saved
+            log.info(
+                "%s: od %s zapisano notowań: %d, pominięto niespójnych: %d",
+                instrument.symbol, result.start, result.saved, result.skipped,
+            )
+    except Exception as exc:
+        # Nieoczekiwany błąd (np. utrata połączenia z bazą) też kończy przebieg w historii, a nie zostawia go w toku.
+        run.instruments_failed += 1
+        errors.append(f"Przerwano: {exc}")
+        run.finish(errors)
+        raise
+    run.finish(errors)
+    return 1 if run.instruments_failed else 0
 
 
 def cmd_list(args) -> int:

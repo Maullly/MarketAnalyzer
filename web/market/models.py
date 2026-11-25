@@ -1,7 +1,10 @@
-"""Modele danych rynkowych: instrumenty finansowe i ich dzienne notowania (OHLCV)."""
+"""Modele danych rynkowych: instrumenty, dzienne notowania (OHLCV) i historia pobrań."""
+
+import datetime
 
 from django.db import models
 from django.db.models import F, Q
+from django.utils import timezone
 
 
 class Instrument(models.Model):
@@ -70,3 +73,60 @@ class Quote(models.Model):
 
     def __str__(self) -> str:
         return f"{self.instrument.symbol} {self.trade_date:%Y-%m-%d}: {self.close}"
+
+
+class FetchRun(models.Model):
+    """Jedno uruchomienie pobierania notowań: kto je wywołał, kiedy, z jakim wynikiem i jakimi błędami."""
+
+    class Trigger(models.TextChoices):
+        SCHEDULE = "schedule", "harmonogram"
+        WEB = "web", "przycisk na stronie"
+        CLI = "cli", "wiersz poleceń"
+
+    class Status(models.TextChoices):
+        RUNNING = "running", "w trakcie"
+        OK = "ok", "sukces"
+        PARTIAL = "partial", "częściowy"
+        ERROR = "error", "błąd"
+
+    # Przebieg dłuższy niż limit zadania w harmonogramie uznajemy za przerwany (np. zamknięty proces).
+    STALE_AFTER = datetime.timedelta(minutes=30)
+
+    trigger = models.CharField("źródło", max_length=10, choices=Trigger.choices, default=Trigger.CLI)
+    status = models.CharField("wynik", max_length=10, choices=Status.choices, default=Status.RUNNING)
+    started_at = models.DateTimeField("rozpoczęto", auto_now_add=True)
+    finished_at = models.DateTimeField("zakończono", null=True, blank=True)
+    instruments_ok = models.PositiveIntegerField("instrumenty pobrane", default=0)
+    instruments_failed = models.PositiveIntegerField("instrumenty z błędem", default=0)
+    quotes_saved = models.PositiveIntegerField("zapisane notowania", default=0)
+    errors = models.TextField("błędy", blank=True)
+
+    class Meta:
+        verbose_name = "pobranie notowań"
+        verbose_name_plural = "pobrania notowań"
+        ordering = ["-started_at"]
+
+    def __str__(self) -> str:
+        return f"{self.started_at:%Y-%m-%d %H:%M} {self.get_trigger_display()}: {self.get_status_display()}"
+
+    def finish(self, errors: list[str]) -> None:
+        """Zapisuje koniec przebiegu; wynik wynika z liczby instrumentów pobranych i zakończonych błędem."""
+        if not self.instruments_failed:
+            self.status = self.Status.OK
+        elif self.instruments_ok:
+            self.status = self.Status.PARTIAL
+        else:
+            self.status = self.Status.ERROR
+        self.errors = "\n".join(errors)
+        self.finished_at = timezone.now()
+        self.save()
+
+    @property
+    def duration_seconds(self) -> float | None:
+        """Czas trwania zakończonego przebiegu w sekundach; dla przebiegu w toku None."""
+        return (self.finished_at - self.started_at).total_seconds() if self.finished_at else None
+
+    @property
+    def is_interrupted(self) -> bool:
+        """Czy przebieg nie został zakończony w rozsądnym czasie (proces przerwany przed zapisem wyniku)."""
+        return self.status == self.Status.RUNNING and timezone.now() - self.started_at > self.STALE_AFTER

@@ -66,6 +66,14 @@
             background: var(--surface); color: var(--text-primary); min-width: 200px;
         }
         tr.inactive td { color: var(--text-secondary); }
+        .fetch-status { margin: -8px 0 16px; font-size: 14px; color: var(--text-secondary); }
+        .fetch-status strong { color: var(--text-primary); font-weight: 600; }
+        .fetch-status a { color: var(--accent); }
+        .run-status { font-weight: 600; white-space: nowrap; }
+        .run-status.ok { color: var(--delta-up); }
+        .run-status.warning { color: #9a6700; }
+        .run-status.error { color: var(--delta-down); }
+        td.errors { white-space: normal; max-width: 420px; font-size: 13px; color: var(--text-secondary); }
         .actions { display: flex; gap: 6px; justify-content: flex-end; }
         main { padding: 24px 0 48px; }
         h1 { font-size: 24px; margin: 0 0 4px; }

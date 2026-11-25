@@ -6,7 +6,7 @@ import pandas as pd
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from market.models import Instrument, Quote
+from market.models import FetchRun, Instrument, Quote
 
 from . import analysis, charts
 from .collector_runner import RunResult, parse_log
@@ -157,7 +157,10 @@ class InstrumentManagementTests(TestCase):
         self.assertRedirects(response, reverse("dashboard:instrument_list"))
         self.assertEqual(
             run.call_args_list,
-            [mock.call("add", "CDR.WA", "--type", "stock"), mock.call("fetch", "--symbol", "CDR.WA")],
+            [
+                mock.call("add", "CDR.WA", "--type", "stock"),
+                mock.call("fetch", "--symbol", "CDR.WA", "--trigger", "web"),
+            ],
         )
 
     def test_failed_add_skips_fetch_and_shows_error(self, run):
@@ -204,7 +207,7 @@ class InstrumentManagementTests(TestCase):
         run.return_value = RunResult(ok=True, messages=[])
         detail = reverse("dashboard:instrument_detail", args=[self.instrument.pk])
         response = self.client.post(reverse("dashboard:fetch_quotes"), {"symbol": "AAA", "next": detail})
-        run.assert_called_once_with("fetch", "--symbol", "AAA")
+        run.assert_called_once_with("fetch", "--trigger", "web", "--symbol", "AAA")
         self.assertRedirects(response, detail)
 
     def test_fetch_ignores_external_redirect(self, run):
@@ -226,3 +229,47 @@ class CollectorRunnerTests(SimpleTestCase):
             parse_log(output),
             [("INFO", "AAPL: od 2026-11-24 zapisano notowań: 1"), ("ERROR", "HTTP 404 z https://example")],
         )
+
+
+class FetchStatusTests(TestCase):
+    def run_at(self, hours_ago, trigger=FetchRun.Trigger.SCHEDULE, **fields):
+        run = FetchRun.objects.create(trigger=trigger, **fields)
+        started = timezone.now() - datetime.timedelta(hours=hours_ago)
+        FetchRun.objects.filter(pk=run.pk).update(started_at=started, finished_at=started)
+        return run
+
+    def test_overview_shows_last_run(self):
+        """Przegląd pokazuje źródło i wynik ostatniego pobrania."""
+        self.run_at(2, status=FetchRun.Status.OK, instruments_ok=6)
+        response = self.client.get(reverse("dashboard:index"))
+        self.assertContains(response, "Ostatnie pobranie")
+        self.assertContains(response, "harmonogram")
+        self.assertContains(response, "✓ sukces")
+
+    def test_overdue_schedule_shows_warning(self):
+        """Gdy harmonogram nie działał ponad dobę, strona ostrzega, nawet jeśli później pobierano ręcznie."""
+        self.run_at(30, status=FetchRun.Status.OK)
+        self.run_at(1, trigger=FetchRun.Trigger.WEB, status=FetchRun.Status.OK)
+        response = self.client.get(reverse("dashboard:index"))
+        self.assertTrue(response.context["schedule_overdue"])
+        self.assertContains(response, "Harmonogram nie pobierał danych")
+
+    def test_missing_schedule_shows_install_hint(self):
+        """Bez żadnego przebiegu z harmonogramu strona podpowiada, jak go zainstalować."""
+        response = self.client.get(reverse("dashboard:instrument_list"))
+        self.assertContains(response, "schedule.ps1 install")
+
+    def test_history_lists_runs_with_errors(self):
+        """Historia pobrań pokazuje wynik częściowy i treść błędów."""
+        self.run_at(1, status=FetchRun.Status.PARTIAL, instruments_ok=5, instruments_failed=1, errors="PKO.WA: HTTP 500")
+        response = self.client.get(reverse("dashboard:instrument_list"))
+        self.assertContains(response, "Historia pobrań")
+        self.assertContains(response, "! częściowy")
+        self.assertContains(response, "PKO.WA: HTTP 500")
+
+    def test_unfinished_old_run_is_shown_as_interrupted(self):
+        """Przebieg bez zakończenia starszy niż limit jest oznaczany jako przerwany."""
+        run = FetchRun.objects.create(trigger=FetchRun.Trigger.SCHEDULE)
+        FetchRun.objects.filter(pk=run.pk).update(started_at=timezone.now() - datetime.timedelta(hours=2))
+        response = self.client.get(reverse("dashboard:instrument_list"))
+        self.assertContains(response, "✕ przerwane")

@@ -1,0 +1,20 @@
+{% if last_run %}
+    <p class="fetch-status">
+        Ostatnie pobranie: <strong>{{ last_run.started_at|date:"j E Y, H:i" }}</strong>
+        · {{ last_run.get_trigger_display }}
+        · {% include "dashboard/_run_status.html" with run=last_run %}
+        {% if last_run.finished_at %}({{ last_run.instruments_ok }} z {{ last_run.instruments_ok|add:last_run.instruments_failed }} instrumentów){% endif %}
+        {% if show_history_link %}· <a href="{% url 'dashboard:instrument_list' %}#historia">historia</a>{% endif %}
+    </p>
+{% endif %}
+{% if schedule_overdue %}
+    <p class="message warning" role="status">
+        Harmonogram nie pobierał danych od {{ last_scheduled.started_at|timesince }} (ostatnio {{ last_scheduled.started_at|date:"j E, H:i" }}).
+        Sprawdź zadanie poleceniem <code>scripts\schedule.ps1 status</code>.
+    </p>
+{% elif not last_scheduled %}
+    <p class="fetch-status muted">
+        Automatyczne pobieranie jeszcze nie działało. Zadanie instaluje
+        <code>powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 install</code>.
+    </p>
+{% endif %}

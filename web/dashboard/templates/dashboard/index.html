@@ -16,6 +16,8 @@
     {% endif %}
 </div>
 
+{% include "dashboard/_fetch_status.html" with show_history_link=True %}
+
 {% include "dashboard/_period_filter.html" %}
 
 {% if choices %}

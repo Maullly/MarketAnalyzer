@@ -42,7 +42,7 @@ switch ($Action) {
         }
         # pythonw nie otwiera okna konsoli, więc uruchomienie w tle nie przeszkadza w pracy.
         $taskAction = New-ScheduledTaskAction -Execute $Pythonw `
-            -Argument "-m collector --log-file `"$LogFile`" fetch" -WorkingDirectory $ProjectDir
+            -Argument "-m collector --log-file `"$LogFile`" fetch --trigger schedule" -WorkingDirectory $ProjectDir
         $taskTrigger = New-ScheduledTaskTrigger -Daily -At $Time
         # Uruchomienie pominięte przy wyłączonym komputerze nadrabiane jest przy najbliższej okazji.
         $taskSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable `
