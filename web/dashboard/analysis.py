@@ -8,10 +8,16 @@ import pandas as pd
 from market.models import Instrument, Quote
 
 SMA_WINDOWS = (20, 50)
+RSI_PERIOD = 14
+BOLLINGER_WINDOW = 20
+BOLLINGER_WIDTH = 2
+RSI_OVERBOUGHT = 70
+RSI_OVERSOLD = 30
 # Akcje notowane są w dni sesyjne, kryptowaluty codziennie - od tego zależy roczne skalowanie zmienności.
 PERIODS_PER_YEAR = {Instrument.Type.STOCK: 252, Instrument.Type.CRYPTO: 365}
-# Zapas kalendarzowy na rozbieg najdłuższej średniej, żeby linia SMA zaczynała się razem z okresem.
-WARMUP_DAYS = 80
+# Zapas kalendarzowy na rozbieg wskaźników: SMA 50 potrzebuje 50 sesji, a wygładzanie Wildera w RSI
+# zbiega do wartości liczonej na pełnej historii dopiero po ok. 100 sesjach.
+WARMUP_DAYS = 150
 
 
 @dataclass(frozen=True)
@@ -28,10 +34,22 @@ class Summary:
     high: float
     low: float
     avg_volume: float
+    rsi: float | None = None
+
+    @property
+    def rsi_zone(self) -> str | None:
+        """Strefa RSI: wykupienie (od 70), wyprzedanie (do 30), neutralna albo None, gdy brak wartości."""
+        if self.rsi is None:
+            return None
+        if self.rsi >= RSI_OVERBOUGHT:
+            return "wykupienie"
+        if self.rsi <= RSI_OVERSOLD:
+            return "wyprzedanie"
+        return "neutralna"
 
 
 def quotes_frame(instrument: Instrument, start: date) -> pd.DataFrame:
-    """Zwraca notowania od `start` z kolumnami OHLCV, dzienną stopą zwrotu i średnimi SMA; indeks to data."""
+    """Zwraca notowania od `start` z OHLCV, stopą zwrotu, SMA, RSI i wstęgami Bollingera; indeks to data."""
     rows = (
         Quote.objects.filter(instrument=instrument, trade_date__gte=start - timedelta(days=WARMUP_DAYS))
         .order_by("trade_date")
@@ -44,12 +62,39 @@ def quotes_frame(instrument: Instrument, start: date) -> pd.DataFrame:
     df["return"] = df["close"].pct_change()
     for window in SMA_WINDOWS:
         df[f"sma_{window}"] = df["close"].rolling(window, min_periods=window).mean()
+    df["rsi_14"] = rsi(df["close"], RSI_PERIOD)
+    df["bb_upper"], df["bb_lower"] = bollinger_bands(df["close"], BOLLINGER_WINDOW, BOLLINGER_WIDTH)
     return df[df.index >= pd.Timestamp(start)]
+
+
+def rsi(close: pd.Series, period: int = RSI_PERIOD) -> pd.Series:
+    """Zwraca wskaźnik RSI (0-100) metodą Wildera; pierwsze `period` notowań nie ma wartości."""
+    delta = close.diff()
+    # Wygładzanie Wildera to średnia wykładnicza z wagą 1/okres.
+    smoothing = {"alpha": 1 / period, "adjust": False, "min_periods": period}
+    avg_gain = delta.clip(lower=0).ewm(**smoothing).mean()
+    avg_loss = (-delta.clip(upper=0)).ewm(**smoothing).mean()
+    result = 100 - 100 / (1 + avg_gain / avg_loss)
+    # Same wzrosty dają dzielenie przez zero strat - RSI wynosi wtedy z definicji 100.
+    return result.where(avg_loss != 0, 100.0).where(avg_gain.notna())
+
+
+def bollinger_bands(close: pd.Series, window: int = BOLLINGER_WINDOW, width: float = BOLLINGER_WIDTH):
+    """Zwraca górną i dolną wstęgę Bollingera: SMA z okna plus/minus `width` odchyleń standardowych populacji."""
+    middle = close.rolling(window, min_periods=window).mean()
+    spread = close.rolling(window, min_periods=window).std(ddof=0) * width
+    return middle + spread, middle - spread
 
 
 def max_drawdown(close: pd.Series) -> float:
     """Zwraca największy spadek od szczytu w okresie jako ułamek (wartość ujemna albo 0)."""
     return float((close / close.cummax() - 1).min())
+
+
+def _last_value(df: pd.DataFrame, column: str) -> float | None:
+    if column not in df or pd.isna(df[column].iloc[-1]):
+        return None
+    return float(df[column].iloc[-1])
 
 
 def summarize(df: pd.DataFrame, periods_per_year: int) -> Summary:
@@ -69,6 +114,7 @@ def summarize(df: pd.DataFrame, periods_per_year: int) -> Summary:
         high=float(df["high"].max()),
         low=float(df["low"].min()),
         avg_volume=float(df["volume"].mean()),
+        rsi=_last_value(df, "rsi_14"),
     )
 
 

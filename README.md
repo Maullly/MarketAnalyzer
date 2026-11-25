@@ -57,7 +57,7 @@ Etap 1 - szkielet projektu:
 | Strona | Zawartość |
 |---|---|
 | `/` przegląd | wybór instrumentów, tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
-| `/instrument/<id>/` | statystyki instrumentu, wykres świecowy albo liniowy ze średnimi SMA 20 i SMA 50, wolumen dzienny, pobranie danych tego instrumentu |
+| `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, wykres RSI, wolumen dzienny, pobranie danych tego instrumentu |
 | `/instruments/` | dodawanie instrumentów (z automatycznym pobraniem roku historii), ukrywanie i usuwanie |
 
 - Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
@@ -76,6 +76,11 @@ Statystyki (`web/dashboard/analysis.py`):
 - **zmiana 1D i w okresie** - względem poprzedniego i pierwszego zamknięcia w okresie,
 - **zmienność roczna** - odchylenie standardowe dziennych stóp zwrotu × √252 dla akcji, × √365 dla kryptowalut,
 - **maksymalne obsunięcie** - największy spadek ceny od wcześniejszego szczytu w okresie,
+- **RSI 14** - wskaźnik siły względnej metodą Wildera (wygładzanie wykładnicze z wagą 1/14);
+  od 70 strefa wykupienia, do 30 wyprzedania,
+- **wstęgi Bollingera (20, 2σ)** - SMA 20 plus/minus dwa odchylenia standardowe (populacji) z 20 dni;
+  wskaźniki liczone są z 150-dniowym zapasem historii przed okresem, żeby zgadzały się z wartościami
+  liczonymi na pełnej historii,
 - **korelacja** - liczona tylko na dniach, w których notowane są wszystkie instrumenty
   (kryptowaluty mają też weekendy).
 

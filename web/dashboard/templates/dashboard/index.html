@@ -60,6 +60,7 @@
                     <th>Zmiana w okresie</th>
                     <th>Zmienność roczna</th>
                     <th>Maks. obsunięcie</th>
+                    <th>RSI 14</th>
                     <th>Ostatnie notowanie</th>
                 </tr>
                 </thead>
@@ -69,13 +70,14 @@
                         <td>
                             {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}
                             <a href="{% url 'dashboard:instrument_detail' row.instrument.pk %}?days={{ days }}">{{ row.instrument.symbol }}</a>
-                            <span class="muted">{{ row.instrument.name|truncatechars:28 }}</span>
+                            <span class="muted">{{ row.instrument.name|truncatechars:18 }}</span>
                         </td>
                         <td>{{ row.summary.last_close|price }} {{ row.instrument.currency }}</td>
                         <td>{{ row.summary.change_1d_pct|signed_pct }}</td>
                         <td>{{ row.summary.period_return_pct|signed_pct }}</td>
                         <td>{% if row.summary.volatility_pct is not None %}{{ row.summary.volatility_pct|floatformat:1 }}%{% else %}–{% endif %}</td>
                         <td>{{ row.summary.max_drawdown_pct|floatformat:1 }}%</td>
+                        <td>{% if row.summary.rsi is not None %}{{ row.summary.rsi|floatformat:1 }}{% if row.summary.rsi_zone != "neutralna" %} <span class="rsi-zone">{{ row.summary.rsi_zone }}</span>{% endif %}{% else %}–{% endif %}</td>
                         <td>{{ row.summary.last_date|date:"Y-m-d" }}</td>
                     </tr>
                 {% endfor %}

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.db.models import Count, Max
@@ -126,13 +127,29 @@ def instrument_detail(request, pk: int):
 
     style = request.GET.get("chart")
     style = style if style in charts.CHART_STYLES else charts.CHART_STYLES[0]
+    bands = request.GET.get("bb") != "0"
     skip_weekends = instrument.instrument_type == Instrument.Type.STOCK
 
-    context = {"instrument": instrument, "days": days, "periods": PERIODS, "style": style}
+    def query(**changes) -> str:
+        params = {"days": days, "chart": style, "bb": int(bands)} | changes
+        return "?" + urlencode(params)
+
+    context = {
+        "instrument": instrument,
+        "days": days,
+        "periods": PERIODS,
+        "style": style,
+        "bands": bands,
+        # Linki filtrów zmieniają jeden parametr i zachowują pozostałe ustawienia widoku.
+        "period_suffix": "&" + urlencode({"chart": style, "bb": int(bands)}),
+        "style_urls": {name: query(chart=name) for name in charts.CHART_STYLES},
+        "bands_toggle_url": query(bb=int(not bands)),
+    }
     if not df.empty:
         context.update(
             summary=analysis.summarize(df, analysis.PERIODS_PER_YEAR[instrument.instrument_type]),
-            price_chart=charts.price_chart(df, instrument.currency, style, skip_weekends),
+            price_chart=charts.price_chart(df, instrument.currency, style, skip_weekends, bands),
+            rsi_chart=charts.rsi_chart(df, skip_weekends),
             volume_chart=charts.volume_chart(df, skip_weekends),
             plotly_js_url=charts.PLOTLY_JS_URL,
         )

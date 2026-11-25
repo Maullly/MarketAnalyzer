@@ -13,6 +13,12 @@ SERIES_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17
 UP, DOWN = "#008a17", "#ec4647"
 SMA_COLORS = {"sma_20": "#257de0", "sma_50": "#f2a600"}
 CLOSE_LINE = UP
+# Wstęgi Bollingera otaczają SMA 20, więc mają jej odcień: cienkie krawędzie i przejrzyste wypełnienie.
+BAND_LINE = "rgba(37, 125, 224, 0.45)"
+BAND_FILL = "rgba(37, 125, 224, 0.08)"
+# RSI ma osobny wykres z jedną serią; fiolet odróżnia go od serii na wykresie ceny nad nim.
+RSI_COLOR = "#6a4ce2"
+RSI_ZONE = "#f4f4f4"
 
 TEXT_PRIMARY = "#191919"
 TEXT_SECONDARY = "#666666"
@@ -90,10 +96,14 @@ def volume_unit(volume: pd.Series) -> tuple[float, str]:
     return 1.0, ""
 
 
-def price_chart(df: pd.DataFrame, currency: str, style: str = "candles", skip_weekends: bool = False) -> str:
-    """Wykres ceny (świece albo linia zamknięcia) ze średnimi kroczącymi SMA 20 i SMA 50."""
+def price_chart(
+    df: pd.DataFrame, currency: str, style: str = "candles", skip_weekends: bool = False, bands: bool = True
+) -> str:
+    """Wykres ceny (świece albo linia zamknięcia) ze średnimi SMA 20 i SMA 50 oraz opcjonalnie wstęgami Bollingera."""
     fmt = price_format(df["close"])
     fig = go.Figure()
+    if bands:
+        _bollinger_traces(fig, df, fmt)
     if style == "candles":
         fig.add_trace(go.Candlestick(
             x=df.index, open=df["open"], high=df["high"], low=df["low"], close=df["close"], name="Notowania",
@@ -128,6 +138,45 @@ def price_chart(df: pd.DataFrame, currency: str, style: str = "candles", skip_we
     fig.update_xaxes(showspikes=True, spikemode="across", spikethickness=1, spikecolor=AXIS, spikedash="solid")
     _date_axis(fig, skip_weekends)
     return _html(_layout(fig, height=440))
+
+
+def _bollinger_traces(fig: go.Figure, df: pd.DataFrame, fmt: str) -> None:
+    upper, lower = df["bb_upper"].dropna(), df["bb_lower"].dropna()
+    if upper.empty:
+        return
+    # Dolna krawędź wypełnia pole do górnej, a obie krawędzie przełącza jeden wpis legendy.
+    common = {"mode": "lines", "line": {"color": BAND_LINE, "width": 1}, "legendgroup": "bollinger"}
+    fig.add_trace(go.Scatter(
+        x=upper.index, y=upper, name="Wstęgi Bollingera (20, 2σ)", **common,
+        hovertemplate=f"Górna wstęga: %{{y:{fmt}}}<extra></extra>",
+    ))
+    fig.add_trace(go.Scatter(
+        x=lower.index, y=lower, name="Dolna wstęga", showlegend=False, fill="tonexty", fillcolor=BAND_FILL,
+        **common, hovertemplate=f"Dolna wstęga: %{{y:{fmt}}}<extra></extra>",
+    ))
+
+
+def rsi_chart(df: pd.DataFrame, skip_weekends: bool = False) -> str:
+    """Wykres RSI 14 w skali 0-100 z zaznaczonymi progami wyprzedania (30) i wykupienia (70)."""
+    series = df["rsi_14"].dropna()
+    fig = go.Figure(go.Scatter(
+        x=series.index, y=series, name="RSI 14", mode="lines", line={"color": RSI_COLOR, "width": 2},
+        hovertemplate="RSI 14: %{y:.1f}<extra></extra>",
+    ))
+    fig.add_hrect(y0=30, y1=70, fillcolor=RSI_ZONE, line_width=0, layer="below")
+    # Podpisy progów stoją na prawym marginesie, poza obszarem danych, żeby nie zasłaniały linii RSI.
+    for level, text in ((70, "wykupienie"), (30, "wyprzedanie")):
+        fig.add_hline(y=level, line={"color": AXIS, "width": 1})
+        fig.add_annotation(
+            xref="paper", x=1, y=level, text=text, showarrow=False, xanchor="left", xshift=6,
+            font={"color": TEXT_SECONDARY, "size": 11},
+        )
+    fig.update_layout(hovermode="x unified")
+    fig.update_yaxes(range=[0, 100], tickvals=[0, 30, 50, 70, 100], showgrid=False)
+    _date_axis(fig, skip_weekends)
+    _layout(fig, height=220, legend=False)
+    fig.update_layout(margin={"r": 90})
+    return _html(fig)
 
 
 def volume_chart(df: pd.DataFrame, skip_weekends: bool = False) -> str:

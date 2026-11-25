@@ -33,6 +33,9 @@ QUOTE_COLUMNS = {
     "return_pct": "stopa_zwrotu_proc",
     "sma_20": "sma_20",
     "sma_50": "sma_50",
+    "bb_upper": "bollinger_gorna",
+    "bb_lower": "bollinger_dolna",
+    "rsi_14": "rsi_14",
 }
 
 
@@ -42,9 +45,9 @@ def csv_format(name: str | None) -> CsvFormat:
 
 
 def quotes_table(df: pd.DataFrame) -> pd.DataFrame:
-    """Zwraca tabelę notowań do eksportu: data, OHLCV, dzienna stopa zwrotu w procentach i średnie kroczące."""
+    """Zwraca tabelę notowań do eksportu: data, OHLCV, stopa zwrotu w procentach, SMA, wstęgi Bollingera i RSI."""
     table = df.assign(return_pct=df["return"] * 100)[list(QUOTE_COLUMNS)]
-    table = table.round({"return_pct": 4, "sma_20": 8, "sma_50": 8})
+    table = table.round({"return_pct": 4, "sma_20": 8, "sma_50": 8, "bb_upper": 8, "bb_lower": 8, "rsi_14": 2})
     table.index = table.index.strftime("%Y-%m-%d")
     table.index.name = "data"
     return table.rename(columns=QUOTE_COLUMNS)
@@ -70,9 +73,10 @@ def summary_table(rows: list[dict]) -> pd.DataFrame:
             "minimum": summary.low,
             "maksimum": summary.high,
             "sredni_wolumen": summary.avg_volume,
+            "rsi_14": summary.rsi,
         })
     percent = [c for c in records[0] if c.endswith("_proc")] if records else []
-    return pd.DataFrame.from_records(records).round({c: 4 for c in percent} | {"sredni_wolumen": 2})
+    return pd.DataFrame.from_records(records).round({c: 4 for c in percent} | {"sredni_wolumen": 2, "rsi_14": 2})
 
 
 def export_filename(*parts: str | date) -> str:

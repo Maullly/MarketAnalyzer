@@ -302,7 +302,9 @@ class ExportTests(TestCase):
         self.assertTrue(text.startswith("﻿"))
         lines = text.lstrip("﻿").splitlines()
         self.assertEqual(
-            lines[0], "data;otwarcie;maksimum;minimum;zamkniecie;wolumen;stopa_zwrotu_proc;sma_20;sma_50"
+            lines[0],
+            "data;otwarcie;maksimum;minimum;zamkniecie;wolumen;stopa_zwrotu_proc;sma_20;sma_50;"
+            "bollinger_gorna;bollinger_dolna;rsi_14",
         )
         self.assertIn(";100,5;1105,25;95,0;", lines[1])
         self.assertEqual(len(lines) - 1, 31)
@@ -332,3 +334,84 @@ class ExportTests(TestCase):
         detail = self.client.get(reverse("dashboard:instrument_detail", args=[self.instrument.pk]), {"days": 90})
         self.assertContains(detail, "export.csv?days=90&amp;format=excel")
         self.assertContains(self.client.get(reverse("dashboard:index")), "statystyki.csv?days=180&amp;format=standard")
+
+
+def wilder_rsi_reference(closes, period=14):
+    """Klasyczny RSI Wildera liczony pętlą: start od średniej z pierwszych `period` zmian, potem wygładzanie."""
+    deltas = [b - a for a, b in zip(closes, closes[1:])]
+    gains = [max(d, 0) for d in deltas]
+    losses = [max(-d, 0) for d in deltas]
+    avg_gain, avg_loss = sum(gains[:period]) / period, sum(losses[:period]) / period
+    for gain, loss in zip(gains[period:], losses[period:]):
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+    return 100 - 100 / (1 + avg_gain / avg_loss)
+
+
+class IndicatorTests(SimpleTestCase):
+    def test_rsi_matches_classic_wilder_after_warmup(self):
+        """Po rozbiegu RSI zgadza się z klasyczną definicją Wildera z dokładnością do setnych."""
+        import math
+        closes = [100 + 10 * math.sin(i / 5) + i * 0.1 for i in range(200)]
+        result = analysis.rsi(pd.Series(closes))
+        self.assertAlmostEqual(result.iloc[-1], wilder_rsi_reference(closes), places=2)
+
+    def test_rsi_extremes(self):
+        """Same wzrosty dają RSI 100, same spadki 0, a pierwsze 14 notowań nie ma wartości."""
+        rising = analysis.rsi(pd.Series(range(1, 40), dtype=float))
+        falling = analysis.rsi(pd.Series(range(40, 1, -1), dtype=float))
+        self.assertTrue(rising.iloc[:14].isna().all())
+        self.assertEqual(rising.iloc[-1], 100.0)
+        self.assertEqual(falling.iloc[-1], 0.0)
+
+    def test_bollinger_bands_use_population_std(self):
+        """Wstęgi to średnia z 20 dni plus/minus dwa odchylenia standardowe populacji."""
+        upper, lower = analysis.bollinger_bands(pd.Series(range(1, 21), dtype=float))
+        spread = 2 * (399 / 12) ** 0.5
+        self.assertAlmostEqual(upper.iloc[-1], 10.5 + spread)
+        self.assertAlmostEqual(lower.iloc[-1], 10.5 - spread)
+        self.assertTrue(upper.iloc[:19].isna().all())
+
+    def test_rsi_zone(self):
+        """Strefa RSI: od 70 wykupienie, do 30 wyprzedanie, pomiędzy neutralna."""
+        base = analysis.summarize(frame([100.0, 101.0]), 252)
+        zones = [analysis.Summary(**{**base.__dict__, "rsi": value}).rsi_zone for value in (75, 50, 25, None)]
+        self.assertEqual(zones, ["wykupienie", "neutralna", "wyprzedanie", None])
+
+
+class IndicatorViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        today = timezone.localdate()
+        cls.instrument = Instrument.objects.create(
+            symbol="AAA", name="AAA", instrument_type=Instrument.Type.STOCK, currency="USD"
+        )
+        Quote.objects.bulk_create(
+            Quote(
+                instrument=cls.instrument, trade_date=today - datetime.timedelta(days=d), open=Decimal(100),
+                high=Decimal(130), low=Decimal(90), close=Decimal(100 + (d % 7)), volume=Decimal(1000),
+                source="test",
+            )
+            for d in range(200)
+        )
+
+    def detail(self, **params):
+        return self.client.get(reverse("dashboard:instrument_detail", args=[self.instrument.pk]), params)
+
+    def test_detail_shows_rsi_and_bands_by_default(self):
+        """Strona instrumentu domyślnie pokazuje wstęgi Bollingera, wykres RSI i kafelek RSI."""
+        response = self.detail()
+        self.assertContains(response, '"legendgroup":"bollinger"')
+        self.assertContains(response, "<h2>RSI 14</h2>", html=True)
+        self.assertIsNotNone(response.context["summary"].rsi)
+
+    def test_bands_can_be_hidden_and_settings_survive_period_change(self):
+        """Wyłączenie wstęg je ukrywa, a linki okresu zachowują rodzaj wykresu i ustawienie wstęg."""
+        response = self.detail(bb="0", chart="line", days=90)
+        self.assertNotContains(response, '"legendgroup":"bollinger"')
+        self.assertContains(response, "?days=30&amp;chart=line&amp;bb=0")
+        self.assertEqual(response.context["bands_toggle_url"], "?days=90&chart=line&bb=1")
+
+    def test_overview_shows_rsi_column(self):
+        """Przegląd ma kolumnę RSI 14."""
+        self.assertContains(self.client.get(reverse("dashboard:index")), "<th>RSI 14</th>", html=True)
