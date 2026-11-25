@@ -34,8 +34,13 @@
         <div class="stat"><div class="label">Minimum w okresie</div><div class="value">{{ summary.low|price }}</div></div>
         <div class="stat"><div class="label">Maksimum w okresie</div><div class="value">{{ summary.high|price }}</div></div>
     </section>
+    <p class="export-links" style="margin-top: 12px">
+        Pobierz notowania z tego okresu (z dzienną stopą zwrotu i średnimi):
+        <a href="{% url 'dashboard:export_quotes' instrument.pk %}?days={{ days }}&amp;format=excel" download>CSV (Excel)</a>
+        · <a href="{% url 'dashboard:export_quotes' instrument.pk %}?days={{ days }}&amp;format=standard" download>CSV (standardowy)</a>
+    </p>
 
-    <section class="card" style="margin-top: 16px">
+    <section class="card">
         <div class="toolbar">
             <h2>Cena i średnie kroczące</h2>
             <nav class="filters" aria-label="Rodzaj wykresu ceny" style="margin-bottom: 0">

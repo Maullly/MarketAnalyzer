@@ -66,6 +66,10 @@ Etap 1 - szkielet projektu:
   słownikowi `web/dashboard/static/dashboard/plotly-locale-pl.js`. Przy akcjach oś czasu pomija weekendy.
 - Przyciski pobierania i dodawania uruchamiają collector jako osobny proces (`python -m collector ...`),
   więc collector pozostaje samodzielnym programem - strona WWW wywołuje go tak jak harmonogram zadań.
+- Eksport do CSV: na stronie instrumentu notowania z wybranego okresu (OHLCV, dzienna stopa zwrotu,
+  SMA 20 i SMA 50), na przeglądzie tabela statystyk wybranych instrumentów. Dwa warianty pliku:
+  **Excel** (średnik, przecinek dziesiętny, UTF-8 z BOM - otwiera się dwuklikiem w polskim Excelu)
+  i **standardowy** (przecinek, kropka dziesiętna - do Pandas, R itp.).
 - Aplikacja nie ma logowania - przeznaczona jest do uruchamiania lokalnie.
 
 Statystyki (`web/dashboard/analysis.py`):

@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.contrib import messages
 from django.db.models import Count, Max
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -9,7 +10,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 from market.models import FetchRun, Instrument
 
-from . import analysis, charts
+from . import analysis, charts, exports
 from .collector_runner import RunResult, run_collector
 from .forms import AddInstrumentForm
 
@@ -70,9 +71,8 @@ def _redirect_back(request, fallback: str):
     return redirect(fallback)
 
 
-def index(request):
-    """Zwraca przegląd wybranych instrumentów: tabelę statystyk, porównanie wyników i korelację."""
-    days = _period(request)
+def _overview(request, days: int) -> dict:
+    """Zwraca dane przeglądu: aktywne i wybrane instrumenty, wiersze statystyk oraz ceny zamknięcia do wykresów."""
     start = timezone.localdate() - timedelta(days=days)
     colors = _instrument_colors()
     active = list(Instrument.objects.filter(is_active=True).order_by("symbol"))
@@ -90,6 +90,16 @@ def index(request):
         # Wykresy porównawcze mają tyle kolorów, ile palety; nadmiarowe instrumenty zostają w tabeli.
         if instrument.pk in colors:
             closes[instrument.symbol] = df["close"]
+    return {"active": active, "selected": selected, "rows": rows, "closes": closes, "colors": colors}
+
+
+def index(request):
+    """Zwraca przegląd wybranych instrumentów: tabelę statystyk, porównanie wyników i korelację."""
+    days = _period(request)
+    overview = _overview(request, days)
+    active, selected, rows, closes, colors = (
+        overview[key] for key in ("active", "selected", "rows", "closes", "colors")
+    )
 
     context = {
         **_fetch_status(),
@@ -193,3 +203,26 @@ def fetch_quotes(request):
     args = ["fetch", "--trigger", "web"] + (["--symbol", symbol] if symbol else [])
     _report(request, run_collector(*args))
     return _redirect_back(request, reverse("dashboard:index"))
+
+
+def export_quotes(request, pk: int):
+    """Zwraca plik CSV z notowaniami instrumentu w wybranym okresie (z dzienną stopą zwrotu i średnimi)."""
+    instrument = get_object_or_404(Instrument, pk=pk)
+    days = _period(request)
+    df = analysis.quotes_frame(instrument, timezone.localdate() - timedelta(days=days))
+    if df.empty:
+        raise Http404("Brak notowań w wybranym okresie.")
+    filename = exports.export_filename(instrument.symbol, df.index[0].date(), df.index[-1].date())
+    fmt = exports.csv_format(request.GET.get("format"))
+    return exports.csv_response(exports.quotes_table(df), filename, fmt, index=True)
+
+
+def export_summary(request):
+    """Zwraca plik CSV ze statystykami instrumentów wybranych na przeglądzie w wybranym okresie."""
+    days = _period(request)
+    rows = _overview(request, days)["rows"]
+    if not rows:
+        raise Http404("Brak notowań w wybranym okresie.")
+    filename = exports.export_filename("statystyki", f"{days}dni", timezone.localdate())
+    fmt = exports.csv_format(request.GET.get("format"))
+    return exports.csv_response(exports.summary_table(rows), filename, fmt, index=False)

@@ -273,3 +273,62 @@ class FetchStatusTests(TestCase):
         FetchRun.objects.filter(pk=run.pk).update(started_at=timezone.now() - datetime.timedelta(hours=2))
         response = self.client.get(reverse("dashboard:instrument_list"))
         self.assertContains(response, "✕ przerwane")
+
+
+class ExportTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        today = timezone.localdate()
+        cls.instrument = Instrument.objects.create(
+            symbol="CDR.WA", name="CD Projekt", instrument_type=Instrument.Type.STOCK, currency="PLN"
+        )
+        Quote.objects.bulk_create(
+            Quote(
+                instrument=cls.instrument, trade_date=today - datetime.timedelta(days=d), open=Decimal("100.5"),
+                high=Decimal("1105.25"), low=Decimal("95"), close=Decimal(100 + d) + Decimal("0.25"),
+                volume=Decimal(1000), source="test",
+            )
+            for d in range(100)
+        )
+
+    def download(self, name, *args, **params):
+        response = self.client.get(reverse(f"dashboard:{name}", args=args), params)
+        self.assertEqual(response.status_code, 200)
+        return response, response.content.decode("utf-8")
+
+    def test_excel_quotes_use_semicolon_decimal_comma_and_bom(self):
+        """Wariant dla Excela ma średnik, przecinek dziesiętny i znacznik BOM, a okres zgadza się z wyborem."""
+        response, text = self.download("export_quotes", self.instrument.pk, days=30)
+        self.assertTrue(text.startswith("﻿"))
+        lines = text.lstrip("﻿").splitlines()
+        self.assertEqual(
+            lines[0], "data;otwarcie;maksimum;minimum;zamkniecie;wolumen;stopa_zwrotu_proc;sma_20;sma_50"
+        )
+        self.assertIn(";100,5;1105,25;95,0;", lines[1])
+        self.assertEqual(len(lines) - 1, 31)
+        self.assertRegex(response["Content-Disposition"], r'attachment; filename="CDR\.WA_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.csv"')
+
+    def test_standard_quotes_use_comma_and_dot(self):
+        """Wariant standardowy ma przecinek jako separator, kropkę dziesiętną i nie ma znacznika BOM."""
+        _, text = self.download("export_quotes", self.instrument.pk, days=30, format="standard")
+        self.assertFalse(text.startswith("﻿"))
+        self.assertIn(",100.5,1105.25,95.0,", text.splitlines()[1])
+
+    def test_summary_export_has_one_row_per_selected_instrument(self):
+        """Eksport statystyk zawiera instrumenty z przeglądu z polskimi znakami zachowanymi w nazwie typu."""
+        _, text = self.download("export_summary", days=90)
+        header, row = text.lstrip("﻿").splitlines()
+        self.assertTrue(header.startswith("symbol;nazwa;typ;waluta;"))
+        self.assertTrue(row.startswith("CDR.WA;CD Projekt;akcja;PLN;"))
+
+    def test_export_without_quotes_returns_404(self):
+        """Eksport instrumentu bez notowań w okresie daje 404 zamiast pustego pliku."""
+        Quote.objects.all().delete()
+        response = self.client.get(reverse("dashboard:export_quotes", args=[self.instrument.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_pages_link_to_exports(self):
+        """Przegląd i strona instrumentu zawierają linki do obu wariantów CSV."""
+        detail = self.client.get(reverse("dashboard:instrument_detail", args=[self.instrument.pk]), {"days": 90})
+        self.assertContains(detail, "export.csv?days=90&amp;format=excel")
+        self.assertContains(self.client.get(reverse("dashboard:index")), "statystyki.csv?days=180&amp;format=standard")

@@ -42,7 +42,14 @@
 
 {% if rows %}
     <section class="card">
-        <h2>Instrumenty</h2>
+        <div class="toolbar">
+            <h2>Instrumenty</h2>
+            <p class="export-links">
+                Pobierz tabelę:
+                <a href="{% url 'dashboard:export_summary' %}?days={{ days }}&amp;format=excel" download>CSV (Excel)</a>
+                · <a href="{% url 'dashboard:export_summary' %}?days={{ days }}&amp;format=standard" download>CSV (standardowy)</a>
+            </p>
+        </div>
         <div class="table-scroll">
             <table>
                 <thead>
