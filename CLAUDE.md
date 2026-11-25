@@ -22,6 +22,8 @@ Opis projektu, architektura i uruchomienie: `README.md`. Tu tylko zasady pisania
   bez kropki, cała linia do ok. 72 znaków.
 - Typy: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`, `perf`, `style`.
 - Scope = część projektu: `web`, `market`, `dashboard`, `collector`, `db`; zmianę przekrojową zostaw bez scope.
+- Autorem commitów jest wyłącznie właściciel repozytorium: bez linii `Co-Authored-By` (także Claude)
+  i bez dopisków o wygenerowaniu przez AI w commitach i opisach pull requestów.
 
 ## Testy
 - Wszystkie testy z katalogu głównego:
