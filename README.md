@@ -34,7 +34,7 @@ MarketAnalyzer/
 
 - Python 3.12
 - Django
-- PostgreSQL *(kolejny etap)*
+- PostgreSQL 18 (sterownik `psycopg` 3)
 - Pandas *(kolejny etap)*
 - Plotly lub Matplotlib *(kolejny etap)*
 - zewnętrzne API z danymi giełdowymi i kryptowalutami *(kolejny etap)*
@@ -46,7 +46,7 @@ Etap 1 - szkielet projektu:
 - [x] repozytorium, `.gitignore`, środowisko wirtualne
 - [x] podstawowy projekt Django ze stroną startową
 - [x] szkielet pakietu `collector`
-- [ ] konfiguracja PostgreSQL
+- [x] konfiguracja PostgreSQL, migracje Django, panel admina (`/admin/`)
 - [ ] modele danych
 - [ ] integracja z API finansowym
 - [ ] analiza danych (Pandas) i wykresy
@@ -60,16 +60,23 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 
 # 2. konfiguracja lokalna
-copy .env.example .env      # uzupełnij DJANGO_SECRET_KEY
+copy .env.example .env      # uzupełnij DJANGO_SECRET_KEY i POSTGRES_PASSWORD
 
-# 3. serwer Django
+# 3. baza danych (PostgreSQL musi działać na localhost:5432)
+#    jednorazowo, jako superużytkownik postgres (psql lub pgAdmin):
+#      CREATE ROLE marketanalyzer LOGIN CREATEDB PASSWORD '<hasło z .env>';
+#      CREATE DATABASE marketanalyzer OWNER marketanalyzer ENCODING 'UTF8';
+python web\manage.py migrate
+python web\manage.py createsuperuser   # konto do panelu /admin/
+
+# 4. serwer Django
 python web\manage.py runserver
 # -> http://127.0.0.1:8000/
 
-# 4. testy
+# 5. testy
 python web\manage.py test dashboard
 
-# 5. collector (na razie tylko szkielet)
+# 6. collector (na razie tylko szkielet)
 python -m collector
 ```
 
