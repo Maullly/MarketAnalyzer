@@ -21,7 +21,11 @@ Opis projektu, architektura i uruchomienie: `README.md`. Tu tylko zasady pisania
 - Temat: `<type>(<scope>): <opis>`, opis po angielsku w trybie rozkazującym, mała litera,
   bez kropki, cała linia do ok. 72 znaków.
 - Typy: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`, `perf`, `style`.
-- Scope = część projektu: `web`, `dashboard`, `collector`, `db`; zmianę przekrojową zostaw bez scope.
+- Scope = część projektu: `web`, `market`, `dashboard`, `collector`, `db`; zmianę przekrojową zostaw bez scope.
+
+## Podział aplikacji Django
+- `market` - jedyne miejsce na modele danych rynkowych; zapisuje do nich collector, czyta dashboard.
+- `dashboard` - widoki, analiza i wykresy; bez własnych modeli.
 
 ## Baza danych
 - Lokalny PostgreSQL (localhost:5432, baza i rola `marketanalyzer`), dane dostępowe tylko w `.env`.

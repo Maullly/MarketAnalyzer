@@ -1,3 +1,1 @@
-"""Modele danych rynkowych (instrumenty, notowania) - powstaną w kolejnym etapie."""
-
-from django.db import models  # noqa: F401
+"""Dashboard nie ma własnych modeli: czyta dane z aplikacji `market`."""

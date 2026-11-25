@@ -24,6 +24,7 @@ MarketAnalyzer/
 ├── web/                  # projekt Django
 │   ├── manage.py
 │   ├── marketanalyzer/   # konfiguracja projektu (settings, urls, wsgi/asgi)
+│   ├── market/           # modele danych: Instrument, Quote (wspólne z collectorem)
 │   └── dashboard/        # aplikacja: analiza i wizualizacja
 ├── requirements.txt
 ├── .env.example          # wzór konfiguracji lokalnej
@@ -47,7 +48,8 @@ Etap 1 - szkielet projektu:
 - [x] podstawowy projekt Django ze stroną startową
 - [x] szkielet pakietu `collector`
 - [x] konfiguracja PostgreSQL, migracje Django, panel admina (`/admin/`)
-- [ ] modele danych
+- [x] modele danych: `Instrument` (akcja/kryptowaluta) i `Quote` (dzienne notowanie OHLCV)
+      z ograniczeniami w bazie (unikalność instrument+dzień, spójność cen, nieujemny wolumen)
 - [ ] integracja z API finansowym
 - [ ] analiza danych (Pandas) i wykresy
 
@@ -74,7 +76,7 @@ python web\manage.py runserver
 # -> http://127.0.0.1:8000/
 
 # 5. testy
-python web\manage.py test dashboard
+python web\manage.py test market dashboard
 
 # 6. collector (na razie tylko szkielet)
 python -m collector
