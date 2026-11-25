@@ -1,0 +1,50 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# --- Środowiska wirtualne ---
+.venv/
+venv/
+env/
+
+# --- Sekrety / konfiguracja lokalna ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Django ---
+*.log
+*.sqlite3
+db.sqlite3-journal
+media/
+staticfiles/
+local_settings.py
+
+# --- Testy / narzędzia ---
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.tox/
+
+# --- IDE ---
+.idea/
+.vscode/
+*.iml
+
+# --- System ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Dane lokalne (eksporty, zrzuty z API) ---
+data/

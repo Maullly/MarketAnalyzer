@@ -1,0 +1,7 @@
+[project]
+name = "marketanalyzer"
+version = "0.1.0"
+description = "Pobieranie, przechowywanie i analiza danych rynków finansowych (Python, Django, PostgreSQL)"
+requires-python = ">=3.12"
+# Zależności są utrzymywane w requirements.txt.
+dependencies = []
