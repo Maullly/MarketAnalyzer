@@ -2,5 +2,5 @@ from django.shortcuts import render
 
 
 def index(request):
-    """Strona startowa - na razie tylko szkielet."""
+    """Zwraca stronę startową aplikacji."""
     return render(request, "dashboard/index.html")

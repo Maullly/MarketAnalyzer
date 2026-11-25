@@ -1,3 +1,3 @@
-from django.db import models
+"""Modele danych rynkowych (instrumenty, notowania) - powstaną w kolejnym etapie."""
 
-# Create your models here.
+from django.db import models  # noqa: F401
