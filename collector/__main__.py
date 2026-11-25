@@ -3,15 +3,20 @@
 import argparse
 import logging
 import sys
+from pathlib import Path
 
 from . import django_setup
 from .providers import ProviderError
+
+# Format jest kontraktem: aplikacja WWW odczytuje z niego poziom i treść komunikatów.
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 log = logging.getLogger("collector")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m collector", description="Pobieranie notowań do PostgreSQL.")
+    parser.add_argument("--log-file", help="dopisuj log także do pliku (np. przy uruchamianiu z harmonogramu)")
     commands = parser.add_subparsers(dest="command", required=True)
 
     add = commands.add_parser("add", help="dodaj instrument (nazwa, waluta i giełda z API)")
@@ -74,17 +79,40 @@ def cmd_list(args) -> int:
     return 0
 
 
+def configure_logging(log_file: str | None) -> None:
+    """Kieruje log na standardowe wyjście błędów i opcjonalnie do pliku (katalog tworzony w razie potrzeby)."""
+    handlers: list[logging.Handler] = []
+    # Przy uruchomieniu przez pythonw (bez konsoli) strumień błędów nie istnieje.
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler())
+    if log_file:
+        path = Path(log_file)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(path, encoding="utf-8"))
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, handlers=handlers, force=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Uruchamia polecenie collectora i zwraca kod wyjścia (0 - sukces, 1 - błąd)."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = build_parser().parse_args(argv)
-    django_setup.setup()
+    configure_logging(args.log_file)
+    # Znaczniki przebiegu tylko w logu z pliku, żeby nie trafiały do komunikatów na stronie WWW.
+    if args.log_file:
+        log.info("=== start: %s", args.command)
     handlers = {"add": cmd_add, "fetch": cmd_fetch, "list": cmd_list}
     try:
-        return handlers[args.command](args)
+        django_setup.setup()
+        code = handlers[args.command](args)
     except (ProviderError, ValueError) as exc:
         log.error("%s", exc)
-        return 1
+        code = 1
+    except Exception:
+        # Przy uruchomieniu z harmonogramu nie ma konsoli, więc nieoczekiwany błąd musi trafić do logu.
+        log.exception("Nieoczekiwany błąd collectora")
+        code = 1
+    if args.log_file:
+        log.info("=== koniec: kod wyjścia %d", code)
+    return code
 
 
 if __name__ == "__main__":

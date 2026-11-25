@@ -48,3 +48,6 @@ desktop.ini
 
 # --- Dane lokalne (eksporty, zrzuty z API) ---
 data/
+
+# --- Logi collectora (harmonogram zadań) ---
+logs/

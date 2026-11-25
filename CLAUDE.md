@@ -41,6 +41,8 @@ Opis projektu, architektura i uruchomienie: `README.md`. Tu tylko zasady pisania
 - `collector/providers` nie importuje Django - logika zapisu do bazy jest w `collector/service.py`.
 - `web` nie importuje pakietu `collector`; uruchamia go jako proces przez `dashboard/collector_runner.py`.
   Wyjście collectora (format logu) jest kontraktem - zmiana formatu wymaga zmiany `LOG_LINE` w runnerze.
+- Harmonogram zadań: `scripts/schedule.ps1`. Plik zapisany jako UTF-8 z BOM, bo Windows PowerShell 5.1
+  czyta pliki bez BOM w kodowaniu systemowym i psuje polskie znaki.
 
 ## Baza danych
 - Lokalny PostgreSQL (localhost:5432, baza i rola `marketanalyzer`), dane dostępowe tylko w `.env`.

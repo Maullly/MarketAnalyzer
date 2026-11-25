@@ -96,8 +96,27 @@ python -m collector list                          # instrumenty i liczba notowa�
   Ten dzień jest pobierany ponownie, bo mógł zostać zapisany w trakcie sesji.
 - Notowanie z istniejącym dniem jest nadpisywane, a notowanie niespójne (np. zamknięcie powyżej
   maksimum) pomijane z ostrzeżeniem.
-- Błąd jednego instrumentu nie przerywa pozostałych. Kod wyjścia 1 oznacza, że coś się nie udało,
-  co przyda się przy uruchamianiu z Harmonogramu zadań Windows.
+- Błąd jednego instrumentu nie przerywa pozostałych. Kod wyjścia 1 oznacza, że coś się nie udało.
+- `--log-file <ścieżka>` (przed nazwą polecenia) dopisuje log także do pliku.
+
+### Automatyczne pobieranie (Harmonogram zadań Windows)
+
+Skrypt `scripts/schedule.ps1` tworzy zadanie `\MarketAnalyzer\Collector`, które codziennie uruchamia
+`python -m collector fetch` bez okna konsoli i zapisuje log w `logs\collector.log`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 install            # codziennie o 23:00
+powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 install -Time 21:30 # inna godzina
+powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 status             # stan, wynik, koniec logu
+powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 run                # uruchom teraz
+powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 uninstall          # usuń zadanie
+```
+
+- Domyślna godzina 23:00 wypada po zamknięciu GPW (17:05) i giełd w USA (22:00 czasu polskiego).
+- Zadanie działa na koncie bieżącego użytkownika, gdy jest zalogowany - nie wymaga hasła ani
+  uprawnień administratora. Jeśli komputer był wyłączony o tej godzinie, zadanie uruchomi się
+  przy najbliższej okazji.
+- Zadanie widać też w graficznym Harmonogramie zadań (`taskschd.msc`), w folderze `MarketAnalyzer`.
 
 ## Uruchomienie środowiska developerskiego (Windows)
 
