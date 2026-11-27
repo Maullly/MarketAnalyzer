@@ -18,6 +18,7 @@
             <input type="hidden" name="symbol" value="{{ instrument.symbol }}">
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
             <button type="submit" class="button">Pobierz najnowsze dane</button>
+            <a class="button secondary" href="{% url 'dashboard:alert_list' %}?instrument={{ instrument.pk }}">Dodaj alert</a>
         </form>
     {% endif %}
 </div>

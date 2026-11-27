@@ -1,4 +1,4 @@
-"""Logika collectora: dodawanie instrumentów oraz pobieranie i zapis notowań. Wymaga zainicjalizowanego Django."""
+"""Logika collectora: dodawanie instrumentów, pobieranie i zapis notowań, alerty. Wymaga zainicjalizowanego Django."""
 
 import logging
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 
 from django.db.models import Max
 from django.utils import timezone
-from market.models import Instrument, IntradayQuote, Quote
+from market.models import Alert, Instrument, IntradayQuote, Quote, format_number
 
 from .providers import PROVIDERS, Provider
 
@@ -114,3 +114,22 @@ def collect(instrument: Instrument, days: int | None = None, interval: str = DAI
         update_fields=QUOTE_FIELDS,
     )
     return CollectResult(start=start, saved=len(quotes), skipped=len(bars) - len(valid))
+
+
+def check_alerts(instruments) -> list[Alert]:
+    """Sprawdza oczekujące alerty podanych instrumentów i wyzwala te, których warunek jest spełniony."""
+    triggered = []
+    pending = Alert.objects.filter(instrument__in=instruments, triggered_at__isnull=True).select_related("instrument")
+    for alert in pending:
+        value = alert.current_value()
+        if alert.is_met(value):
+            alert.trigger(value)
+            triggered.append(alert)
+    return triggered
+
+
+def describe_value(alert: Alert) -> str:
+    """Zwraca wartość z chwili wyzwolenia alertu do komunikatu: cenę z walutą albo zmianę w procentach."""
+    if alert.is_price:
+        return f"{format_number(alert.triggered_value)} {alert.instrument.currency}"
+    return f"{alert.triggered_value:+.2f}%"

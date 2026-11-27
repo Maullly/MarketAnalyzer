@@ -24,7 +24,7 @@ MarketAnalyzer/
 ├── web/                  # projekt Django
 │   ├── manage.py
 │   ├── marketanalyzer/   # konfiguracja projektu (settings, urls, wsgi/asgi)
-│   ├── market/           # modele danych: Instrument, Quote, IntradayQuote (wspólne z collectorem)
+│   ├── market/           # modele danych: Instrument, Quote, IntradayQuote, Alert (wspólne z collectorem)
 │   └── dashboard/        # aplikacja: analiza i wizualizacja
 ├── requirements.txt
 ├── .env.example          # wzór konfiguracji lokalnej
@@ -52,6 +52,7 @@ Etap 1 - szkielet projektu:
 - [x] collector: pobieranie dziennych notowań z Binance i Yahoo Finance do PostgreSQL
 - [x] analiza danych (Pandas) i wykresy (Plotly) w aplikacji `dashboard`
 - [x] notowania godzinowe (`IntradayQuote`, świece 1h) obok dziennych, z przełącznikiem interwału na stronie instrumentu
+- [x] alerty cenowe sprawdzane przez collector po każdym pobraniu notowań
 
 ## Dashboard
 
@@ -60,6 +61,7 @@ Etap 1 - szkielet projektu:
 | `/` przegląd | wybór instrumentów, tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
 | `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, porównanie z indeksem, wykresy RSI i MACD, wolumen, pobranie danych tego instrumentu; świece dzienne albo godzinowe |
 | `/instruments/` | dodawanie instrumentów (z automatycznym pobraniem roku historii), ukrywanie i usuwanie |
+| `/alerts/` | alerty cenowe: dodawanie, lista z bieżącą wartością warunku, ponowne uzbrajanie i usuwanie |
 
 - Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
 - Na stronie instrumentu przełącznik **Dzienne / Godzinowe** (parametr `?interval=1h`) zmienia świece na godzinowe
@@ -75,6 +77,10 @@ Etap 1 - szkielet projektu:
   i wskaźniki; dla świec godzinowych kolumna `czas` z godziną), na przeglądzie tabela statystyk wybranych instrumentów. Dwa warianty pliku:
   **Excel** (średnik, przecinek dziesiętny, UTF-8 z BOM - otwiera się dwuklikiem w polskim Excelu)
   i **standardowy** (przecinek, kropka dziesiętna - do Pandas, R itp.).
+- Alerty: warunek „cena co najmniej / co najwyżej” (ostatnie zamknięcie - najnowsza świeca godzinowa, a bez niej
+  dzienna) albo „wzrost / spadek dzienny o co najmniej X%” (dwa ostatnie zamknięcia dzienne). Alert wyzwala się
+  jednorazowo; liczba wyzwolonych alertów widnieje w nawigacji obok „Alerty”. Strona instrumentu ma przycisk
+  „Dodaj alert” z wybranym już instrumentem.
 - Aplikacja nie ma logowania - przeznaczona jest do uruchamiania lokalnie.
 
 Statystyki (`web/dashboard/analysis.py`):
@@ -131,6 +137,9 @@ python -m collector list                          # instrumenty i liczba notowa�
   odpowiedzi poza siatką pełnych świec, jest pomijany.
 - Błąd świec godzinowych instrumentu oznacza go w historii pobrań jako nieudany, nawet jeśli notowania
   dzienne zapisały się poprawnie.
+- Po zapisaniu notowań `fetch` sprawdza oczekujące alerty pobranych instrumentów. Wyzwolony alert trafia do logu
+  jako ostrzeżenie (np. `Alert AAPL: cena co najmniej 250 USD (obecnie 251.3 USD)`), więc po pobraniu przyciskiem
+  widać go od razu na stronie.
 - Notowanie z istniejącym dniem jest nadpisywane, a notowanie niespójne (np. zamknięcie powyżej
   maksimum) pomijane z ostrzeżeniem.
 - Błąd jednego instrumentu nie przerywa pozostałych. Kod wyjścia 1 oznacza, że coś się nie udało.

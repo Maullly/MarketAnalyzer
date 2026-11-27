@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import FetchRun, Instrument, IntradayQuote, Quote
+from .models import Alert, FetchRun, Instrument, IntradayQuote, Quote
 
 
 @admin.register(Instrument)
@@ -43,3 +43,11 @@ class FetchRunAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+
+@admin.register(Alert)
+class AlertAdmin(admin.ModelAdmin):
+    list_display = ["instrument", "condition", "threshold", "created_at", "triggered_at", "triggered_value"]
+    list_filter = ["condition"]
+    list_select_related = ["instrument"]
+    autocomplete_fields = ["instrument"]

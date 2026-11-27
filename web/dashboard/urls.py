@@ -14,4 +14,8 @@ urlpatterns = [
     path("instruments/add/", views.instrument_add, name="instrument_add"),
     path("instruments/<int:pk>/toggle/", views.instrument_toggle, name="instrument_toggle"),
     path("instruments/<int:pk>/delete/", views.instrument_delete, name="instrument_delete"),
+    path("alerts/", views.alert_list, name="alert_list"),
+    path("alerts/add/", views.alert_add, name="alert_add"),
+    path("alerts/<int:pk>/rearm/", views.alert_rearm, name="alert_rearm"),
+    path("alerts/<int:pk>/delete/", views.alert_delete, name="alert_delete"),
 ]

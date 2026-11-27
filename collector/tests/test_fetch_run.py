@@ -3,7 +3,7 @@ from decimal import Decimal
 from unittest import mock
 
 from django.test import TestCase
-from market.models import FetchRun, Instrument, IntradayQuote, Quote
+from market.models import Alert, FetchRun, Instrument, IntradayQuote, Quote
 
 from collector.__main__ import main
 from collector.providers import Bar, IntradayBar, ProviderError
@@ -68,6 +68,23 @@ class FetchRunTests(TestCase):
         self.assertEqual((run.status, run.instruments_ok, run.instruments_failed), (FetchRun.Status.PARTIAL, 1, 1))
         self.assertIn("BBB 1h: brak świec dla BBB", run.errors)
         self.assertEqual(Quote.objects.filter(instrument__symbol="BBB").count(), 1)
+
+    def test_met_alert_is_triggered_once_and_logged(self):
+        """Spełniony alert jest wyzwalany po pobraniu z komunikatem w logu, a kolejne pobranie go nie powtarza."""
+        alert = Alert.objects.create(
+            instrument=Instrument.objects.get(symbol="AAA"), condition=Alert.Condition.PRICE_ABOVE, threshold=1
+        )
+        Alert.objects.create(
+            instrument=alert.instrument, condition=Alert.Condition.PRICE_BELOW, threshold=Decimal("0.5")
+        )
+        with self.assertLogs("collector", "WARNING") as logs:
+            self.fetch(StubProvider())
+        self.assertEqual(logs.output, ["WARNING:collector:Alert AAA: cena co najmniej 1 USD (obecnie 1 USD)"])
+        alert.refresh_from_db()
+        self.assertEqual(alert.triggered_value, 1)
+        self.assertEqual(Alert.objects.filter(triggered_at__isnull=True).count(), 1)
+        with self.assertNoLogs("collector", "WARNING"):
+            self.fetch(StubProvider())
 
     def test_unexpected_error_still_finishes_run(self):
         """Nieoczekiwany wyjątek kończy przebieg jako błąd zamiast zostawiać go w toku."""

@@ -1,0 +1,85 @@
+{% extends "dashboard/base.html" %}
+{% load market_format %}
+
+{% block title %}Alerty - MarketAnalyzer{% endblock %}
+
+{% block content %}
+<h1>Alerty</h1>
+<p class="subtitle">
+    Warunki sprawdzane po każdym pobraniu notowań (harmonogram, przycisk „Pobierz najnowsze dane”, collector).
+    Alert wyzwala się jeden raz. Żeby czekał na kolejne spełnienie warunku, uzbrój go ponownie.
+</p>
+
+<section class="card">
+    <h2>Dodaj alert</h2>
+    <form method="post" action="{% url 'dashboard:alert_add' %}" class="add-form">
+        {% csrf_token %}
+        <label>{{ form.instrument.label|capfirst }} {{ form.instrument }}</label>
+        <label>{{ form.condition.label|capfirst }} {{ form.condition }}</label>
+        <label>{{ form.threshold.label|capfirst }} {{ form.threshold }}</label>
+        <button type="submit" class="button">Dodaj alert</button>
+    </form>
+    <p class="subtitle" style="margin: 12px 0 0">
+        Cena to ostatnie zamknięcie, czyli najnowsza świeca godzinowa, a bez niej notowanie dzienne. Cenę podajesz w walucie notowań.
+        Zmiana dzienna to zmiana ostatniego zamknięcia dziennego względem poprzedniego. Próg podajesz w procentach bez znaku,
+        np. 5 dla spadku o co najmniej 5%.
+    </p>
+</section>
+
+<section class="card">
+    <h2>Lista</h2>
+    {% if alerts %}
+        <div class="table-scroll">
+            <table>
+                <thead>
+                <tr>
+                    <th>Instrument</th>
+                    <th class="text">Warunek</th>
+                    <th>Bieżąca wartość</th>
+                    <th class="text">Stan</th>
+                    <th>Wartość przy wyzwoleniu</th>
+                    <th><span class="muted">Akcje</span></th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for alert in alerts %}
+                    <tr>
+                        <td><a href="{% url 'dashboard:instrument_detail' alert.instrument.pk %}">{{ alert.instrument.symbol }}</a></td>
+                        <td class="text">{{ alert.describe }}</td>
+                        <td>{% if alert.is_price %}{{ alert.current|price }}{% else %}{{ alert.current|signed_pct }}{% endif %}</td>
+                        <td class="text">
+                            {% if alert.is_triggered %}
+                                <span class="run-status warning">! wyzwolony {{ alert.triggered_at|date:"Y-m-d H:i" }}</span>
+                            {% else %}
+                                <span class="muted">oczekuje</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if alert.is_triggered %}
+                                {% if alert.is_price %}{{ alert.triggered_value|price }}{% else %}{{ alert.triggered_value|signed_pct }}{% endif %}
+                            {% else %}–{% endif %}
+                        </td>
+                        <td>
+                            <div class="actions">
+                                {% if alert.is_triggered %}
+                                    <form method="post" action="{% url 'dashboard:alert_rearm' alert.pk %}" class="inline">
+                                        {% csrf_token %}
+                                        <button type="submit" class="button small secondary">Uzbrój ponownie</button>
+                                    </form>
+                                {% endif %}
+                                <form method="post" action="{% url 'dashboard:alert_delete' alert.pk %}" class="inline">
+                                    {% csrf_token %}
+                                    <button type="submit" class="button small danger">Usuń</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="empty">Brak alertów. Dodaj pierwszy formularzem powyżej.</p>
+    {% endif %}
+</section>
+{% endblock %}

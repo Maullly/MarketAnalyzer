@@ -6,7 +6,7 @@ import pandas as pd
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from market.models import FetchRun, Instrument, IntradayQuote, Quote
+from market.models import Alert, FetchRun, Instrument, IntradayQuote, Quote
 
 from . import analysis, charts
 from .collector_runner import RunResult, parse_log
@@ -581,3 +581,50 @@ class HourlyViewTests(TestCase):
         response = self.client.get(reverse("dashboard:instrument_list"))
         crypto = next(i for i in response.context["instruments"] if i.pk == self.crypto.pk)
         self.assertEqual((crypto.count, crypto.hourly_count), (0, 400))
+
+
+class AlertViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.instrument = Instrument.objects.create(symbol="AAA", name="AAA", instrument_type="stock", currency="USD")
+        Quote.objects.create(
+            instrument=cls.instrument, trade_date=timezone.localdate(), open=Decimal(10), high=Decimal(12),
+            low=Decimal(9), close=Decimal(11), volume=Decimal(1), source="test",
+        )
+
+    def test_alert_is_added_and_listed_with_current_price(self):
+        """Dodany alert pojawia się na liście z warunkiem i bieżącą ceną."""
+        response = self.client.post(
+            reverse("dashboard:alert_add"),
+            {"instrument": self.instrument.pk, "condition": "price_above", "threshold": "12.5"},
+            follow=True,
+        )
+        self.assertContains(response, "cena co najmniej 12.5 USD")
+        self.assertEqual(response.context["alerts"][0].current, Decimal(11))
+
+    def test_non_positive_threshold_is_rejected(self):
+        """Próg zero albo ujemny jest odrzucany z komunikatem."""
+        response = self.client.post(
+            reverse("dashboard:alert_add"),
+            {"instrument": self.instrument.pk, "condition": "fall", "threshold": "-5"},
+            follow=True,
+        )
+        self.assertContains(response, "Próg musi być większy od zera")
+        self.assertFalse(Alert.objects.exists())
+
+    def test_triggered_alert_shows_badge_and_can_be_rearmed(self):
+        """Wyzwolony alert daje licznik w nawigacji, a ponowne uzbrojenie go zeruje."""
+        alert = Alert.objects.create(instrument=self.instrument, condition="price_below", threshold=20)
+        alert.trigger(Decimal(11))
+        self.assertContains(self.client.get(reverse("dashboard:index")), 'title="Wyzwolone alerty">1</span>')
+        self.client.post(reverse("dashboard:alert_rearm", args=[alert.pk]))
+        alert.refresh_from_db()
+        self.assertFalse(alert.is_triggered)
+        self.assertNotContains(self.client.get(reverse("dashboard:index")), 'title="Wyzwolone alerty"')
+
+    def test_instrument_page_links_to_prefilled_alert_form(self):
+        """Link „Dodaj alert” ze strony instrumentu otwiera formularz z wybranym instrumentem."""
+        detail = self.client.get(reverse("dashboard:instrument_detail", args=[self.instrument.pk]))
+        self.assertContains(detail, f"/alerts/?instrument={self.instrument.pk}")
+        form = self.client.get(reverse("dashboard:alert_list"), {"instrument": self.instrument.pk}).context["form"]
+        self.assertEqual(str(form["instrument"].value()), str(self.instrument.pk))

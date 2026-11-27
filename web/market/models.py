@@ -1,6 +1,8 @@
-"""Modele danych rynkowych: instrumenty, notowania dzienne i godzinowe (OHLCV) oraz historia pobrań."""
+"""Modele danych rynkowych: instrumenty, notowania dzienne i godzinowe (OHLCV), historia pobrań i alerty."""
 
 import datetime
+from dataclasses import dataclass
+from decimal import Decimal
 
 from django.db import models
 from django.db.models import F, Q
@@ -37,6 +39,30 @@ class Instrument(models.Model):
 
     def __str__(self) -> str:
         return f"{self.symbol} ({self.name})"
+
+    def latest_close(self) -> "LatestClose | None":
+        """Zwraca najnowszą cenę zamknięcia ze świecy godzinowej albo dziennej; None, gdy brak notowań."""
+        daily = self.quotes.order_by("-trade_date").values("trade_date", "close").first()
+        hourly = self.intraday_quotes.order_by("-timestamp").values("timestamp", "close").first()
+        # Świeca godzinowa z dnia ostatniego notowania dziennego jest od niego aktualniejsza (sesja w toku).
+        if hourly and (not daily or timezone.localdate(hourly["timestamp"]) >= daily["trade_date"]):
+            return LatestClose(hourly["close"], timezone.localtime(hourly["timestamp"]))
+        return LatestClose(daily["close"], daily["trade_date"]) if daily else None
+
+    def daily_change_pct(self) -> "Decimal | None":
+        """Zwraca zmianę ostatniego zamknięcia dziennego względem poprzedniego w procentach albo None."""
+        closes = list(self.quotes.order_by("-trade_date").values_list("close", flat=True)[:2])
+        if len(closes) < 2 or not closes[1]:
+            return None
+        return (closes[0] / closes[1] - 1) * 100
+
+
+@dataclass(frozen=True)
+class LatestClose:
+    """Ostatnia cena zamknięcia instrumentu i chwila notowania (dzień albo czas lokalny świecy godzinowej)."""
+
+    value: Decimal
+    at: datetime.date | datetime.datetime
 
 
 def _ohlcv_constraints(prefix: str) -> list[models.CheckConstraint]:
@@ -168,3 +194,86 @@ class FetchRun(models.Model):
     def is_interrupted(self) -> bool:
         """Czy przebieg nie został zakończony w rozsądnym czasie (proces przerwany przed zapisem wyniku)."""
         return self.status == self.Status.RUNNING and timezone.now() - self.started_at > self.STALE_AFTER
+
+
+def format_number(value: Decimal) -> str:
+    """Zwraca liczbę bez zbędnych zer na końcu i bez notacji wykładniczej, np. 250 albo 0.00001234."""
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+class Alert(models.Model):
+    """Alert cenowy instrumentu: warunek sprawdzany po każdym pobraniu notowań, wyzwalany jednorazowo."""
+
+    class Condition(models.TextChoices):
+        PRICE_ABOVE = "price_above", "cena co najmniej"
+        PRICE_BELOW = "price_below", "cena co najwyżej"
+        RISE = "rise", "wzrost dzienny o co najmniej (%)"
+        FALL = "fall", "spadek dzienny o co najmniej (%)"
+
+    instrument = models.ForeignKey(
+        Instrument, on_delete=models.CASCADE, related_name="alerts", verbose_name="instrument"
+    )
+    condition = models.CharField("warunek", max_length=20, choices=Condition.choices)
+    threshold = models.DecimalField(
+        "próg", max_digits=20, decimal_places=8, help_text="Cena w walucie notowań albo zmiana w procentach."
+    )
+    created_at = models.DateTimeField("utworzono", auto_now_add=True)
+    triggered_at = models.DateTimeField("wyzwolono", null=True, blank=True)
+    triggered_value = models.DecimalField(
+        "wartość przy wyzwoleniu", max_digits=20, decimal_places=8, null=True, blank=True
+    )
+
+    class Meta:
+        verbose_name = "alert"
+        verbose_name_plural = "alerty"
+        ordering = ["instrument__symbol", "created_at"]
+        constraints = [models.CheckConstraint(condition=Q(threshold__gt=0), name="alert_threshold_positive")]
+
+    def __str__(self) -> str:
+        return f"{self.instrument.symbol}: {self.describe()}"
+
+    @property
+    def is_triggered(self) -> bool:
+        return self.triggered_at is not None
+
+    @property
+    def is_price(self) -> bool:
+        """Czy warunek dotyczy ceny (a nie zmiany dziennej w procentach)."""
+        return self.condition in (self.Condition.PRICE_ABOVE, self.Condition.PRICE_BELOW)
+
+    def describe(self) -> str:
+        """Zwraca opis warunku, np. „cena co najmniej 250 USD” albo „spadek dzienny o co najmniej 5%”."""
+        if self.is_price:
+            return f"{self.get_condition_display()} {format_number(self.threshold)} {self.instrument.currency}"
+        return f"{self.get_condition_display().removesuffix(' (%)')} {format_number(self.threshold)}%"
+
+    def current_value(self) -> Decimal | None:
+        """Zwraca wartość sprawdzaną przez warunek (ostatnia cena albo zmiana dzienna); None bez notowań."""
+        if self.is_price:
+            latest = self.instrument.latest_close()
+            return latest.value if latest else None
+        return self.instrument.daily_change_pct()
+
+    def is_met(self, value: Decimal | None) -> bool:
+        """Czy wartość spełnia warunek alertu; brak wartości nigdy go nie spełnia."""
+        if value is None:
+            return False
+        return {
+            self.Condition.PRICE_ABOVE: value >= self.threshold,
+            self.Condition.PRICE_BELOW: value <= self.threshold,
+            self.Condition.RISE: value >= self.threshold,
+            self.Condition.FALL: value <= -self.threshold,
+        }[self.condition]
+
+    def trigger(self, value: Decimal) -> None:
+        """Oznacza alert jako wyzwolony przy podanej wartości; kolejne sprawdzenia go pomijają."""
+        self.triggered_at = timezone.now()
+        self.triggered_value = value
+        self.save(update_fields=["triggered_at", "triggered_value"])
+
+    def rearm(self) -> None:
+        """Przywraca alert do oczekiwania, żeby mógł zostać wyzwolony ponownie."""
+        self.triggered_at = None
+        self.triggered_value = None
+        self.save(update_fields=["triggered_at", "triggered_value"])

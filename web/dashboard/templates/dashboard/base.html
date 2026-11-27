@@ -34,6 +34,10 @@
         .nav { display: flex; gap: 4px; }
         .nav a { padding: 6px 10px; border-radius: 6px; color: var(--text-secondary); }
         .nav a:hover { background: var(--page); }
+        .badge {
+            display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 999px; background: #9a6700;
+            color: #ffffff; font-size: 12px; font-weight: 600; text-align: center; line-height: 18px;
+        }
         .nav a[aria-current="page"] { color: var(--text-primary); font-weight: 600; background: var(--page); }
         .toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
         .button {
@@ -125,6 +129,7 @@
             <nav class="nav">
                 <a href="{% url 'dashboard:index' %}"{% if name == "index" or name == "instrument_detail" %} aria-current="page"{% endif %}>Przegląd</a>
                 <a href="{% url 'dashboard:instrument_list' %}"{% if name == "instrument_list" %} aria-current="page"{% endif %}>Instrumenty</a>
+                <a href="{% url 'dashboard:alert_list' %}"{% if name == "alert_list" %} aria-current="page"{% endif %}>Alerty{% if triggered_alerts %} <span class="badge" title="Wyzwolone alerty">{{ triggered_alerts }}</span>{% endif %}</a>
             </nav>
         {% endwith %}
     </div>

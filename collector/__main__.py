@@ -53,7 +53,7 @@ def cmd_fetch(args) -> int:
 
     from django.utils import timezone
 
-    from .service import HOURLY, collect
+    from .service import HOURLY, check_alerts, collect, describe_value
 
     instruments = Instrument.objects.filter(is_active=True)
     if args.symbol:
@@ -95,6 +95,8 @@ def cmd_fetch(args) -> int:
         run.finish(errors)
         raise
     run.finish(errors)
+    for alert in check_alerts(instruments):
+        log.warning("Alert %s: %s (obecnie %s)", alert.instrument.symbol, alert.describe(), describe_value(alert))
     return 1 if run.instruments_failed else 0
 
 

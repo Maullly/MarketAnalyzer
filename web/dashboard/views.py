@@ -2,7 +2,7 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.db.models import Count, Max, OuterRef, Subquery
+from django.db.models import Count, F, Max, OuterRef, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,11 +10,11 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
-from market.models import FetchRun, Instrument, IntradayQuote
+from market.models import Alert, FetchRun, Instrument, IntradayQuote
 
 from . import analysis, charts, exports
 from .collector_runner import RunResult, run_collector
-from .forms import AddInstrumentForm
+from .forms import AddInstrumentForm, AlertForm
 
 PERIODS = [30, 90, 180, 365]
 DEFAULT_PERIOD = 180
@@ -320,3 +320,49 @@ def export_summary(request):
     filename = exports.export_filename("statystyki", f"{days}dni", timezone.localdate())
     fmt = exports.csv_format(request.GET.get("format"))
     return exports.csv_response(exports.summary_table(rows), filename, fmt, index=False)
+
+
+def alert_list(request):
+    """Zwraca listę alertów (najpierw wyzwolone) z bieżącą wartością warunku oraz formularz nowego alertu."""
+    alerts = list(
+        Alert.objects.select_related("instrument").order_by(
+            F("triggered_at").desc(nulls_last=True), "instrument__symbol", "created_at"
+        )
+    )
+    for alert in alerts:
+        alert.current = alert.current_value()
+    # Link „Dodaj alert” ze strony instrumentu podaje instrument w parametrze, żeby był już wybrany.
+    form = AlertForm(initial={"instrument": request.GET.get("instrument")})
+    return render(request, "dashboard/alert_list.html", {"alerts": alerts, "form": form})
+
+
+@require_POST
+def alert_add(request):
+    """Dodaje alert; warunek sprawdzi collector przy najbliższym pobraniu notowań."""
+    form = AlertForm(request.POST)
+    if form.is_valid():
+        alert = form.save()
+        messages.success(request, f"Dodano alert {alert}. Zostanie sprawdzony przy najbliższym pobraniu danych.")
+    else:
+        for errors in form.errors.values():
+            for error in errors:
+                messages.error(request, error)
+    return redirect("dashboard:alert_list")
+
+
+@require_POST
+def alert_rearm(request, pk: int):
+    """Przywraca wyzwolony alert do oczekiwania."""
+    alert = get_object_or_404(Alert, pk=pk)
+    alert.rearm()
+    messages.success(request, f"Alert {alert} znowu czeka na spełnienie warunku.")
+    return redirect("dashboard:alert_list")
+
+
+@require_POST
+def alert_delete(request, pk: int):
+    """Usuwa alert."""
+    alert = get_object_or_404(Alert, pk=pk)
+    alert.delete()
+    messages.success(request, f"Usunięto alert {alert}.")
+    return redirect("dashboard:alert_list")
