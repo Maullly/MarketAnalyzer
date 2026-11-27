@@ -31,6 +31,9 @@ class Instrument(models.Model):
     )
     exchange = models.CharField("giełda", max_length=50, blank=True)
     is_active = models.BooleanField("aktywny", default=True, help_text="Collector pobiera tylko aktywne instrumenty.")
+    # Numer koloru w palecie wykresów zapamiętany przy instrumencie, żeby kolory pozostałych się nie zmieniały;
+    # ukrycie albo usunięcie instrumentu zwalnia kolor dla kolejnego.
+    color_slot = models.PositiveSmallIntegerField("kolor na wykresach", null=True, blank=True, editable=False)
     created_at = models.DateTimeField("utworzono", auto_now_add=True)
 
     class Meta:

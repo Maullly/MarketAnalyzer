@@ -38,11 +38,8 @@
                     <th class="text">Typ</th>
                     <th class="text">Giełda</th>
                     <th class="text">Waluta</th>
-                    <th>Notowania</th>
-                    <th>Ostatnie notowanie</th>
+                    <th>Notowania dzienne</th>
                     <th>Notowania godzinowe</th>
-                    <th>Ostatnia świeca 1h</th>
-                    <th>Ostatnio pobrano</th>
                     <th class="text">Status</th>
                     <th><span class="muted">Akcje</span></th>
                 </tr>
@@ -68,11 +65,8 @@
                         <td class="text">{{ instrument.get_instrument_type_display }}</td>
                         <td class="text">{{ instrument.exchange|default:"–" }}</td>
                         <td class="text">{{ instrument.currency }}</td>
-                        <td>{{ instrument.count }}</td>
-                        <td>{{ instrument.last|date:"Y-m-d"|default:"–" }}</td>
-                        <td>{{ instrument.hourly_count }}</td>
-                        <td>{{ instrument.hourly_last|date:"Y-m-d H:i"|default:"–" }}</td>
-                        <td>{{ instrument.fetched|date:"Y-m-d H:i"|default:"–" }}</td>
+                        <td>{{ instrument.count }}<div class="fullname">do {{ instrument.last|date:"Y-m-d"|default:"–" }}</div></td>
+                        <td>{{ instrument.hourly_count }}<div class="fullname">do {{ instrument.hourly_last|date:"Y-m-d H:i"|default:"–" }}</div></td>
                         <td class="text">{% if instrument.is_active %}aktywny{% else %}ukryty{% endif %}</td>
                         <td>
                             <div class="actions">

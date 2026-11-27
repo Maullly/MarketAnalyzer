@@ -4,6 +4,13 @@ from django.utils import timezone
 from market.models import Alert, Instrument, Position
 
 
+def _instrument_choice(field: forms.ModelChoiceField) -> None:
+    """Ustawia pole wyboru instrumentu: aktywne instrumenty według nazwy, opis z symbolem i walutą."""
+    field.queryset = Instrument.objects.filter(is_active=True).order_by("display_name", "symbol")
+    field.label_from_instance = lambda i: f"{i.label} ({i.symbol}, {i.currency})"
+    field.empty_label = "– wybierz instrument –"
+
+
 class AddInstrumentForm(forms.Form):
     """Formularz dodania instrumentu: symbol w zapisie dostawcy danych, typ i opcjonalnie krótka nazwa."""
 
@@ -31,8 +38,8 @@ class AlertForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["instrument"].queryset = Instrument.objects.filter(is_active=True).order_by("symbol")
-        self.fields["instrument"].label_from_instance = lambda i: f"{i.label} ({i.symbol}, {i.currency})"
+        _instrument_choice(self.fields["instrument"])
+        self.fields["condition"].choices = [("", "– wybierz warunek –"), *Alert.Condition.choices]
 
     def clean_threshold(self):
         threshold = self.cleaned_data["threshold"]
@@ -55,8 +62,7 @@ class PositionForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["instrument"].queryset = Instrument.objects.filter(is_active=True).order_by("symbol")
-        self.fields["instrument"].label_from_instance = lambda i: f"{i.label} ({i.symbol}, {i.currency})"
+        _instrument_choice(self.fields["instrument"])
 
     def clean(self):
         data = super().clean()

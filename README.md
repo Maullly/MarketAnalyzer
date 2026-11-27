@@ -70,6 +70,9 @@ Etap 1 - szkielet projektu:
   z okresami 7, 14, 30 i 60 dni. Wskaźniki (SMA, RSI, wstęgi Bollingera, MACD) liczone są wtedy na świecach
   godzinowych, np. RSI 14 obejmuje 14 godzin. Oś czasu pomija noce, weekendy i dni bez sesji, a godziny
   wyświetlane są w czasie polskim. Przegląd (`/`) pozostaje na notowaniach dziennych.
+- Każdy aktywny instrument ma zapamiętany kolor z 8-kolorowej palety wykresów, więc kolory pozostałych nie zmieniają
+  się przy dodawaniu i ukrywaniu. Ukrycie albo usunięcie instrumentu zwalnia kolor dla kolejnego bez koloru
+  (dziewiąty i dalsze są do tego czasu tylko w tabelach).
 - Instrumenty usunięte z widoku przeglądu zapamiętuje sesja przeglądarki; nowo dodany instrument jest widoczny od razu.
 - Instrument ma krótką nazwę (np. „Apple”, „CD Projekt Red”, „PKO”) używaną na wykresach i listach; tabele pokazują
   obok symbol, a pod spodem pełną nazwę. Krótka nazwa to pełna nazwa bez formy prawnej (S.A., Inc., Corporation),
@@ -193,7 +196,8 @@ Każde `fetch` zapisuje przebieg w tabeli `market_fetchrun`: źródło (`--trigg
 wynik (sukces, częściowy, błąd), liczbę instrumentów i notowań oraz treść błędów.
 - Przegląd i strona „Instrumenty” pokazują ostatnie pobranie, a „Instrumenty” także 10 ostatnich przebiegów
   i czas ostatniego pobrania każdego instrumentu.
-- Gdy harmonogram nie pobierał danych od ponad 26 godzin, strona wyświetla ostrzeżenie.
+- Gdy harmonogram nie pobierał danych od ponad 26 godzin, strona wyświetla ostrzeżenie - chyba że zadanie
+  w Harmonogramie zadań jest wyłączone (stan sprawdzany przez `Get-ScheduledTask`, najwyżej raz na minutę).
 - Przebieg bez zakończenia starszy niż 30 minut jest oznaczany jako przerwany.
 
 ## Uruchomienie środowiska developerskiego (Windows)

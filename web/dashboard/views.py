@@ -15,6 +15,7 @@ from market.models import Alert, FetchRun, Instrument, IntradayQuote, Position
 from . import analysis, charts, exports
 from .collector_runner import RunResult, run_collector, search_instruments
 from .forms import AddInstrumentForm, AlertForm, PositionForm
+from .schedule_status import schedule_enabled
 
 PERIODS = [30, 90, 180, 365]
 DEFAULT_PERIOD = 180
@@ -36,6 +37,8 @@ def _fetch_status() -> dict:
     last_run = FetchRun.objects.first()
     last_scheduled = FetchRun.objects.filter(trigger=FetchRun.Trigger.SCHEDULE).first()
     overdue = last_scheduled is not None and timezone.now() - last_scheduled.started_at > SCHEDULE_OVERDUE_AFTER
+    # Celowo wyłączony harmonogram nie jest problemem; gdy stanu nie da się sprawdzić, ostrzeżenie zostaje.
+    overdue = overdue and schedule_enabled() is not False
     return {"last_run": last_run, "last_scheduled": last_scheduled, "schedule_overdue": overdue}
 
 
@@ -68,10 +71,16 @@ def _time_axis(instrument: Instrument, index, interval: str, skip_weekends: bool
 
 
 def _instrument_colors() -> dict[int, str]:
-    # Kolor według kolejności dodania instrumentu (także ukrytego), żeby nie zmieniał się przy wyborze, ukryciu
-    # ani dodaniu kolejnych; paleta ma 8 odcieni, dalsze instrumenty są tylko w tabeli.
-    ids = Instrument.objects.order_by("pk").values_list("pk", flat=True)
-    return {pk: charts.SERIES_COLORS[i] for i, pk in enumerate(ids[: len(charts.SERIES_COLORS)])}
+    """Zwraca kolory aktywnych instrumentów; instrumentom bez koloru przydziela wolne pozycje palety."""
+    # Paleta ma 8 odcieni, więc dalsze instrumenty dostają kolor dopiero po zwolnieniu któregoś (ukrycie, usunięcie)
+    # i do tego czasu są tylko w tabeli; kolejność przydziału to kolejność dodania.
+    active = list(Instrument.objects.filter(is_active=True).order_by("pk"))
+    free = sorted(set(range(len(charts.SERIES_COLORS))) - {i.color_slot for i in active})
+    for instrument in active:
+        if instrument.color_slot is None and free:
+            instrument.color_slot = free.pop(0)
+            instrument.save(update_fields=["color_slot"])
+    return {i.pk: charts.SERIES_COLORS[i.color_slot] for i in active if i.color_slot is not None}
 
 
 def _selected_ids(request, active: list[Instrument]) -> set[int]:
@@ -273,13 +282,13 @@ def instrument_list(request):
         Instrument.objects.annotate(
             count=Count("quotes"),
             last=Max("quotes__trade_date"),
-            fetched=Max("quotes__fetched_at"),
             hourly_count=_related_count(IntradayQuote),
             hourly_last=Subquery(intraday.annotate(last=Max("timestamp")).values("last")),
             positions_count=_related_count(Position),
             alerts_count=_related_count(Alert),
-        ).order_by("-is_active", "symbol")
+        )
     )
+    instruments.sort(key=lambda i: (not i.is_active, i.label.casefold()))
     for instrument in instruments:
         instrument.color = colors.get(instrument.pk)
     return render(request, "dashboard/instrument_list.html", {
@@ -316,7 +325,9 @@ def instrument_toggle(request, pk: int):
     """Przełącza widoczność instrumentu: nieaktywny znika z przeglądu i nie jest pobierany przez collector."""
     instrument = get_object_or_404(Instrument, pk=pk)
     instrument.is_active = not instrument.is_active
-    instrument.save(update_fields=["is_active"])
+    if not instrument.is_active:
+        instrument.color_slot = None
+    instrument.save(update_fields=["is_active", "color_slot"])
     state = "przywrócono" if instrument.is_active else "ukryto"
     messages.success(request, f"{instrument.label}: {state}.")
     return redirect("dashboard:instrument_list")

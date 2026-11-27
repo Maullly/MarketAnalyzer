@@ -260,6 +260,17 @@ class CollectorRunnerTests(SimpleTestCase):
 
 
 class FetchStatusTests(TestCase):
+    def setUp(self):
+        patcher = mock.patch("dashboard.views.schedule_enabled", return_value=True)
+        self.schedule_enabled = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_disabled_schedule_shows_no_overdue_warning(self):
+        """Celowo wyłączony harmonogram nie daje ostrzeżenia o braku pobrań."""
+        self.run_at(hours_ago=50)
+        self.schedule_enabled.return_value = False
+        self.assertFalse(self.client.get(reverse("dashboard:index")).context["schedule_overdue"])
+
     def run_at(self, hours_ago, trigger=FetchRun.Trigger.SCHEDULE, **fields):
         run = FetchRun.objects.create(trigger=trigger, **fields)
         started = timezone.now() - datetime.timedelta(hours=hours_ago)
@@ -755,14 +766,21 @@ class ReviewFixTests(TestCase):
         response = self.client.post(reverse("dashboard:instrument_delete", args=[instrument.pk]), follow=True)
         self.assertContains(response, "pozycje portfela: 1, alerty: 1")
 
-    def test_hiding_instrument_keeps_colors_of_others(self):
-        """Ukrycie instrumentu nie zmienia kolorów pozostałych."""
-        first, second = (
-            Instrument.objects.create(symbol=s, name=s, instrument_type="stock", currency="USD") for s in ("A", "B")
-        )
-        Instrument.objects.filter(pk=first.pk).update(is_active=False)
+    def test_hiding_instrument_keeps_colors_of_others_and_frees_its_color(self):
+        """Ukrycie instrumentu nie zmienia kolorów pozostałych, a jego kolor dostaje instrument bez koloru."""
         from .views import _instrument_colors
-        self.assertEqual(_instrument_colors()[second.pk], charts.SERIES_COLORS[1])
+
+        instruments = [
+            Instrument.objects.create(symbol=f"S{n}", name=f"S{n}", instrument_type="stock", currency="USD")
+            for n in range(len(charts.SERIES_COLORS) + 1)
+        ]
+        first, second, ninth = instruments[0], instruments[1], instruments[-1]
+        colors = _instrument_colors()
+        self.assertNotIn(ninth.pk, colors)
+        self.client.post(reverse("dashboard:instrument_toggle", args=[first.pk]))
+        colors_after = _instrument_colors()
+        self.assertEqual(colors_after[second.pk], colors[second.pk])
+        self.assertEqual(colors_after[ninth.pk], colors[first.pk])
 
     def test_timeout_finishes_running_fetch_run(self):
         """Przekroczenie limitu czasu przez collector kończy jego przebieg w historii jako błąd."""
