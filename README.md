@@ -82,7 +82,7 @@ Etap 1 - szkielet projektu:
   akcje - spółki i ETF, indeksy - indeksy i ETF, kryptowaluty - istniejące pary Binance z USDT. Z kilku notowań
   tej samej spółki na różnych giełdach podpowiadane jest tylko główne (np. XTB.WA). Wyszukuje collector
   (`python -m collector search <tekst> --type <typ>`), uruchamiany przez stronę jak przy pobieraniu.
-- Komunikaty pojawiają się w prawym górnym rogu nad stroną; potwierdzenia znikają same, błędy do zamknięcia.
+- Komunikaty pojawiają się w prawym dolnym rogu nad stroną; potwierdzenia znikają same, błędy do zamknięcia.
   Pobranie wielu instrumentów kończy się jednym podsumowaniem, a osobno pokazywane są tylko ostrzeżenia,
   błędy i wyzwolone alerty.
 - Wykresy są po polsku (nazwy miesięcy, przecinek dziesiętny, podpowiedzi paska narzędzi) dzięki
@@ -164,7 +164,7 @@ python -m collector search orlen --type stock     # podpowiedzi instrumentów (J
 - Błąd świec godzinowych instrumentu oznacza go w historii pobrań jako nieudany, nawet jeśli notowania
   dzienne zapisały się poprawnie.
 - Po zapisaniu notowań `fetch` sprawdza oczekujące alerty pobranych instrumentów. Wyzwolony alert trafia do logu
-  jako ostrzeżenie (np. `Alert AAPL: cena co najmniej 250 USD (obecnie 251.3 USD)`), więc po pobraniu przyciskiem
+  jako ostrzeżenie (np. `Alert Apple (AAPL): cena co najmniej 250 USD (obecnie 251,3 USD)`), więc po pobraniu przyciskiem
   widać go od razu na stronie.
 - Notowanie z istniejącym dniem jest nadpisywane, a notowanie niespójne (np. zamknięcie powyżej
   maksimum) pomijane z ostrzeżeniem.

@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from django.db.models import Max
 from django.utils import timezone
-from market.models import Alert, Instrument, IntradayQuote, Quote, format_number
+from market.models import Alert, Instrument, IntradayQuote, Quote, format_pl
 from market.naming import display_name_for
 
 from .providers import PROVIDERS, Provider, ProviderError
@@ -165,5 +165,5 @@ def check_alerts(instruments) -> list[Alert]:
 def describe_value(alert: Alert) -> str:
     """Zwraca wartość z chwili wyzwolenia alertu do komunikatu: cenę z walutą albo zmianę w procentach."""
     if alert.is_price:
-        return f"{format_number(alert.triggered_value)} {alert.instrument.currency}"
-    return f"{alert.triggered_value:+.2f}%"
+        return f"{format_pl(alert.triggered_value)} {alert.instrument.currency}"
+    return f"{alert.triggered_value:+.2f}%".replace(".", ",")

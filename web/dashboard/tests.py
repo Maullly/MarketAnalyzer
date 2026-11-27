@@ -642,7 +642,7 @@ class AlertViewTests(TestCase):
             {"instrument": self.instrument.pk, "condition": "price_above", "threshold": "12.5"},
             follow=True,
         )
-        self.assertContains(response, "cena co najmniej 12.5 USD")
+        self.assertContains(response, "cena co najmniej 12,5 USD")
         self.assertEqual(response.context["alerts"][0].current, Decimal(11))
 
     def test_non_positive_threshold_is_rejected(self):

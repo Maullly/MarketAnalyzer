@@ -219,6 +219,11 @@ def format_number(value: Decimal) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+def format_pl(value: Decimal) -> str:
+    """Zwraca liczbę jak `format_number`, ale z przecinkiem dziesiętnym - do komunikatów dla użytkownika."""
+    return format_number(value).replace(".", ",")
+
+
 class Alert(models.Model):
     """Alert cenowy instrumentu: warunek sprawdzany po każdym pobraniu notowań, wyzwalany jednorazowo."""
 
@@ -262,8 +267,8 @@ class Alert(models.Model):
     def describe(self) -> str:
         """Zwraca opis warunku, np. „cena co najmniej 250 USD” albo „spadek dzienny o co najmniej 5%”."""
         if self.is_price:
-            return f"{self.get_condition_display()} {format_number(self.threshold)} {self.instrument.currency}"
-        return f"{self.get_condition_display().removesuffix(' (%)')} {format_number(self.threshold)}%"
+            return f"{self.get_condition_display()} {format_pl(self.threshold)} {self.instrument.currency}"
+        return f"{self.get_condition_display().removesuffix(' (%)')} {format_pl(self.threshold)}%"
 
     def current_value(self) -> Decimal | None:
         """Zwraca wartość sprawdzaną przez warunek (ostatnia cena albo zmiana dzienna); None bez notowań."""
@@ -319,8 +324,8 @@ class Position(models.Model):
         ]
 
     def __str__(self) -> str:
-        price = f"{format_number(self.price)} {self.instrument.currency}"
-        return f"{format_number(self.quantity)} × {self.instrument.title} po {price}"
+        price = f"{format_pl(self.price)} {self.instrument.currency}"
+        return f"{format_pl(self.quantity)} × {self.instrument.title} po {price}"
 
     @property
     def cost(self) -> Decimal:

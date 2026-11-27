@@ -93,7 +93,7 @@ class AlertTests(TestCase):
     def test_daily_change_and_description(self):
         """Zmiana dzienna liczona jest z dwóch ostatnich zamknięć, a opis zawiera próg bez zbędnych zer."""
         self.assertEqual(self.aapl.daily_change_pct(), Decimal(-5))
-        self.assertEqual(self.alert(Alert.Condition.PRICE_ABOVE, "250.50").describe(), "cena co najmniej 250.5 USD")
+        self.assertEqual(self.alert(Alert.Condition.PRICE_ABOVE, "250.50").describe(), "cena co najmniej 250,5 USD")
         self.assertEqual(self.alert(Alert.Condition.FALL, "5").describe(), "spadek dzienny o co najmniej 5%")
 
     def test_messages_name_instrument_with_label_and_symbol(self):
@@ -104,7 +104,7 @@ class AlertTests(TestCase):
         position = Position(
             instrument=self.aapl, quantity=Decimal("0.5"), price=Decimal(200), bought_on=datetime.date.today()
         )
-        self.assertEqual(str(position), "0.5 × Apple (AAPL) po 200 USD")
+        self.assertEqual(str(position), "0,5 × Apple (AAPL) po 200 USD")
 
     def test_latest_close_prefers_newer_hourly_candle(self):
         """Najnowsza cena pochodzi ze świecy godzinowej z dnia ostatniego notowania dziennego, a starsza jest pomijana."""
