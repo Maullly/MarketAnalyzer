@@ -13,6 +13,8 @@ from .providers import ProviderError
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 log = logging.getLogger("collector")
+# Osobny logger podsumowania, po którym aplikacja WWW rozpoznaje linię zastępującą komunikaty o instrumentach.
+summary_log = logging.getLogger("collector.summary")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     search = commands.add_parser("search", help="wyszukaj instrumenty po nazwie albo symbolu (wynik JSON)")
     search.add_argument("query", help="np. orlen, apple, bitcoin, SOLUSDT")
+    search.add_argument("--type", required=True, choices=["stock", "crypto", "index"], dest="instrument_type")
     return parser
 
 
@@ -100,6 +103,12 @@ def cmd_fetch(args) -> int:
         run.finish(errors)
         raise
     run.finish(errors)
+    total = run.instruments_ok + run.instruments_failed
+    failed = f", z błędem: {run.instruments_failed}" if run.instruments_failed else ""
+    summary_log.info(
+        "Pobrano notowania instrumentów: %d z %d, zapisano notowań: %d%s",
+        run.instruments_ok, total, run.quotes_saved, failed,
+    )
     for alert in check_alerts(instruments):
         log.warning("Alert %s: %s (obecnie %s)", alert.instrument.symbol, alert.describe(), describe_value(alert))
     return 1 if run.instruments_failed else 0
@@ -123,7 +132,7 @@ def cmd_list(args) -> int:
 def cmd_search(args) -> int:
     from .search import search
 
-    print(json.dumps([s.as_dict() for s in search(args.query)], ensure_ascii=False))
+    print(json.dumps([s.as_dict() for s in search(args.query, args.instrument_type)], ensure_ascii=False))
     return 0
 
 

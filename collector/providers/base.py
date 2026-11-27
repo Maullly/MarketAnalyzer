@@ -68,11 +68,11 @@ class InstrumentInfo:
 
 @dataclass(frozen=True)
 class SearchHit:
-    """Wynik wyszukiwania instrumentu: symbol dostawcy, nazwa, typ instrumentu (`stock`, `index`, `crypto`) i giełda."""
+    """Wynik wyszukiwania: symbol dostawcy, nazwa, pasujące typy instrumentu (`stock`, `index`, `crypto`) i giełda."""
 
     symbol: str
     name: str
-    instrument_type: str
+    instrument_types: tuple[str, ...]
     exchange: str
 
 

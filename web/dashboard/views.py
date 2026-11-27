@@ -347,12 +347,13 @@ def instrument_rename(request, pk: int):
 
 
 def instrument_search(request):
-    """Zwraca podpowiedzi instrumentów dla zapytania `q` jako JSON (pole `results` albo `error`)."""
+    """Zwraca podpowiedzi instrumentów typu `type` dla zapytania `q` jako JSON (pole `results` albo `error`)."""
     query = request.GET.get("q", "").strip()
-    if len(query) < 2:
+    instrument_type = request.GET.get("type", "")
+    if len(query) < 2 or instrument_type not in Instrument.Type.values:
         return JsonResponse({"results": []})
     try:
-        results = search_instruments(query[:50])
+        results = search_instruments(query[:50], instrument_type)
     except RuntimeError as exc:
         return JsonResponse({"results": [], "error": str(exc)}, status=502)
     known = set(Instrument.objects.values_list("symbol", "instrument_type"))

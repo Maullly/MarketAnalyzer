@@ -14,7 +14,9 @@ from market.models import FetchRun
 TIMEOUT_SECONDS = 180
 SEARCH_TIMEOUT_SECONDS = 20
 # Format linii logu collectora: data, godzina, poziom, nazwa loggera i treść po dwukropku.
-LOG_LINE = re.compile(r"^\S+ \S+ (INFO|WARNING|ERROR) [\w.]+: (.*)$")
+LOG_LINE = re.compile(r"^\S+ \S+ (INFO|WARNING|ERROR) ([\w.]+): (.*)$")
+# Logger podsumowania pobierania; gdy jest w wyniku, zastępuje komunikaty INFO o pojedynczych instrumentach.
+SUMMARY_LOGGER = "collector.summary"
 
 
 @dataclass
@@ -26,8 +28,13 @@ class RunResult:
 
 
 def parse_log(output: str) -> list[tuple[str, str]]:
-    """Wyciąga z wyjścia collectora komunikaty z poziomem logowania; pozostałe linie pomija."""
-    return [(m.group(1), m.group(2)) for line in output.splitlines() if (m := LOG_LINE.match(line.strip()))]
+    """Wyciąga z wyjścia collectora komunikaty (poziom, treść); przy podsumowaniu pomija zwykłe komunikaty INFO."""
+    entries = [m.groups() for line in output.splitlines() if (m := LOG_LINE.match(line.strip()))]
+    summary = any(name == SUMMARY_LOGGER for _, name, _ in entries)
+    return [
+        (level, text) for level, name, text in entries
+        if not (summary and level == "INFO" and name != SUMMARY_LOGGER)
+    ]
 
 
 def _run(args: tuple[str, ...], timeout: int) -> subprocess.CompletedProcess:
@@ -58,10 +65,10 @@ def run_collector(*args: str) -> RunResult:
     return RunResult(ok=process.returncode == 0, messages=messages)
 
 
-def search_instruments(query: str) -> list[dict]:
+def search_instruments(query: str, instrument_type: str) -> list[dict]:
     """Zwraca podpowiedzi z `python -m collector search`; rzuca `RuntimeError`, gdy wyszukiwanie zawiedzie."""
     try:
-        process = _run(("search", query), SEARCH_TIMEOUT_SECONDS)
+        process = _run(("search", query, "--type", instrument_type), SEARCH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         raise RuntimeError("Wyszukiwarka nie odpowiedziała na czas.") from None
     if process.returncode != 0:

@@ -12,17 +12,17 @@
     <h2>Dodaj instrument</h2>
     <form method="post" action="{% url 'dashboard:instrument_add' %}" class="add-form" data-busy="Dodawanie i pobieranie historii…">
         {% csrf_token %}
+        <label>{{ form.instrument_type.label }} {{ form.instrument_type }}</label>
         <label class="suggest">Nazwa albo symbol {{ form.symbol }}
             <ul class="suggestions" id="suggestions" role="listbox" hidden></ul>
         </label>
-        <label>{{ form.instrument_type.label }} {{ form.instrument_type }}</label>
         {{ form.display_name }}
         <button type="submit" class="button">Dodaj i pobierz dane</button>
     </form>
     <p class="subtitle" id="suggest-choice" style="margin: 8px 0 0" hidden></p>
     <p class="subtitle" style="margin: 12px 0 0">
-        Wpisz nazwę spółki, indeksu albo kryptowaluty (np. <code>orlen</code>, <code>apple</code>, <code>bitcoin</code>) i wybierz z listy -
-        symbol i typ uzupełnią się same. Spółki z GPW mają symbol z końcówką <code>.WA</code> i giełdę WSE, kryptowaluty to pary Binance z USDT.
+        Wybierz typ, wpisz nazwę (np. <code>orlen</code>, <code>apple</code>, <code>bitcoin</code>) i wybierz instrument z listy -
+        podpowiedzi obejmują tylko wybrany typ, a symbol uzupełni się sam. Spółki z GPW mają symbol z końcówką <code>.WA</code> i giełdę WSE, kryptowaluty to pary Binance z USDT.
         Waluta pobiera się z API, a historia notowań obejmuje ostatni rok.
     </p>
 </section>
@@ -53,7 +53,8 @@
                         <td>
                             {% if instrument.color %}<span class="swatch" style="background: {{ instrument.color }}"></span>{% endif %}
                             <a href="{% url 'dashboard:instrument_detail' instrument.pk %}">{{ instrument.label }}</a>
-                            <span class="muted">{{ instrument.symbol }} · {{ instrument.name|truncatechars:40 }}</span>
+                            <span class="muted">{{ instrument.symbol }}</span>
+                            <div class="fullname">{{ instrument.name }}</div>
                             <details class="rename">
                                 <summary>Zmień nazwę</summary>
                                 <form method="post" action="{% url 'dashboard:instrument_rename' instrument.pk %}" class="add-form">
@@ -172,10 +173,12 @@
             input.value = r.symbol;
             type.value = r.instrument_type;
             display.value = r.display_name;
-            choice.textContent = "Wybrano: " + r.display_name + " (" + r.symbol + ", " + r.exchange + ").";
+            choice.textContent = "Wybrano: " + r.display_name + " (" + r.symbol + ", " + r.name + ", " + r.exchange + ").";
             choice.hidden = false;
             list.hidden = true;
         }
+        // Zmiana typu zmienia zakres podpowiedzi, więc wpisany tekst jest wyszukiwany od nowa.
+        type.addEventListener("change", function () { input.dispatchEvent(new Event("input")); });
         input.addEventListener("input", function () {
             display.value = "";
             choice.hidden = true;
@@ -185,7 +188,7 @@
             timer = setTimeout(function () {
                 var mine = ++seq;
                 info("Szukam…");
-                fetch(url + "?q=" + encodeURIComponent(query))
+                fetch(url + "?q=" + encodeURIComponent(query) + "&type=" + encodeURIComponent(type.value))
                     .then(function (response) { return response.json(); })
                     .then(function (data) {
                         if (mine !== seq) { return; }

@@ -108,26 +108,43 @@ class SearchTests(TestCase):
             {"symbol": "PKN.WA", "shortname": "PKN C.XWAR PLN", "longname": "Orlen S.A.", "quoteType": "EQUITY",
              "exchDisp": "WSE"},
             {"symbol": "BTC=F", "shortname": "Bitcoin Futures", "quoteType": "FUTURE", "exchDisp": "CME"},
+            {"symbol": "IBIT", "shortname": "iShares Bitcoin Trust ETF", "quoteType": "ETF", "exchDisp": "NASDAQ"},
             {"symbol": "BTC-USD", "shortname": "Bitcoin USD", "quoteType": "CRYPTOCURRENCY", "exchDisp": "CCC"},
         ]}
         hits = yahoo.parse_search(data)
-        self.assertEqual([(h.symbol, h.name, h.instrument_type) for h in hits],
-                         [("PKN.WA", "Orlen S.A.", "stock"), ("BTC-USD", "Bitcoin USD", "crypto")])
+        self.assertEqual(
+            [(h.symbol, h.name, h.instrument_types) for h in hits],
+            [("PKN.WA", "Orlen S.A.", ("stock",)), ("IBIT", "iShares Bitcoin Trust ETF", ("stock", "index")),
+             ("BTC-USD", "Bitcoin USD", ("crypto",))],
+        )
 
-    def test_crypto_from_yahoo_becomes_binance_pair(self):
-        """Kryptowaluta z Yahoo (BTC-USD) staje się istniejącą parą Binance z czytelną nazwą."""
+    def run_search(self, query, instrument_type, hits, pairs=()):
         from collector import search
+
+        yahoo_provider = mock.Mock(search=mock.Mock(return_value=hits))
+        binance_provider = mock.Mock(existing_pairs=mock.Mock(return_value=set(pairs)))
+        with mock.patch.dict(search.PROVIDERS, {"stock": yahoo_provider, "crypto": binance_provider}):
+            return [(r.symbol, r.instrument_type, r.display_name) for r in search.search(query, instrument_type)]
+
+    def test_suggestions_are_limited_to_chosen_type(self):
+        """Przy akcjach nie ma kryptowalut, a przy kryptowalutach kryptowaluta z Yahoo staje się parą Binance."""
         from collector.providers.base import SearchHit
 
         hits = [
-            SearchHit("BTC-USD", "Bitcoin USD", "crypto", "CCC"),
-            SearchHit("IBIT", "iShares Bitcoin Trust ETF", "stock", "NASDAQ"),
+            SearchHit("ETH-USD", "Ethereum USD", ("crypto",), "CCC"),
+            SearchHit("ETHA", "iShares Ethereum Trust ETF", ("stock", "index"), "NASDAQ"),
         ]
-        yahoo_provider = mock.Mock(search=mock.Mock(return_value=hits))
-        binance_provider = mock.Mock(existing_pairs=mock.Mock(return_value={"BTCUSDT"}))
-        with mock.patch.dict(search.PROVIDERS, {"stock": yahoo_provider, "crypto": binance_provider}):
-            results = search.search("bitcoin")
+        self.assertEqual(self.run_search("ethereum", "stock", hits), [("ETHA", "stock", "ETHA")])
         self.assertEqual(
-            [(r.symbol, r.instrument_type, r.display_name) for r in results],
-            [("BTCUSDT", "crypto", "Bitcoin"), ("IBIT", "stock", "iShares Bitcoin Trust ETF")],
+            self.run_search("ethereum", "crypto", hits, {"ETHUSDT"}), [("ETHUSDT", "crypto", "Ethereum")]
         )
+
+    def test_only_first_listing_of_company_is_suggested(self):
+        """Z kilku notowań tej samej spółki zostaje pierwsze (główne), np. XTB.WA, a nie 9PR.DU."""
+        from collector.providers.base import SearchHit
+
+        hits = [
+            SearchHit("XTB.WA", "XTB S.A.", ("stock",), "WSE"),
+            SearchHit("9PR.DU", "XTB SA", ("stock",), "Dusseldorf Stock Exchange"),
+        ]
+        self.assertEqual(self.run_search("xtb", "stock", hits), [("XTB.WA", "stock", "XTB")])

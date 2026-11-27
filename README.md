@@ -71,12 +71,17 @@ Etap 1 - szkielet projektu:
   godzinowych, np. RSI 14 obejmuje 14 godzin. Oś czasu pomija noce, weekendy i dni bez sesji, a godziny
   wyświetlane są w czasie polskim. Przegląd (`/`) pozostaje na notowaniach dziennych.
 - Instrumenty usunięte z widoku przeglądu zapamiętuje sesja przeglądarki; nowo dodany instrument jest widoczny od razu.
-- Instrument ma krótką nazwę (np. „Apple”, „CD Projekt Red”) używaną na wykresach i listach; tabele pokazują
-  obok symbol i pełną nazwę. Krótka nazwa powstaje z pełnej nazwy bez formy prawnej (S.A., Inc., Corporation),
-  dla pary Binance to nazwa kryptowaluty z podpowiedzi albo waluta bazowa. Zmienisz ją na stronie „Instrumenty”.
-- Formularz dodawania podpowiada instrumenty po nazwie albo symbolu (np. „orlen”, „bitcoin”): akcje, ETF i indeksy
-  z wyszukiwarki Yahoo, kryptowaluty jako istniejące pary Binance z USDT. Wyszukuje collector
-  (`python -m collector search <tekst>`), uruchamiany przez stronę jak przy pobieraniu.
+- Instrument ma krótką nazwę (np. „Apple”, „CD Projekt Red”, „PKO”) używaną na wykresach i listach; tabele pokazują
+  obok symbol, a pod spodem pełną nazwę. Krótka nazwa to pełna nazwa bez formy prawnej (S.A., Inc., Corporation),
+  a gdy jest dłuższa niż 20 znaków albo jest kodem GPW (np. „WIG20 D.WIND PLN”) - ticker bez końcówki giełdy.
+  Dla pary Binance to nazwa kryptowaluty z podpowiedzi albo waluta bazowa. Zmienisz ją na stronie „Instrumenty”.
+- Formularz dodawania podpowiada instrumenty wybranego typu po nazwie albo symbolu (np. „orlen”, „bitcoin”):
+  akcje - spółki i ETF, indeksy - indeksy i ETF, kryptowaluty - istniejące pary Binance z USDT. Z kilku notowań
+  tej samej spółki na różnych giełdach podpowiadane jest tylko główne (np. XTB.WA). Wyszukuje collector
+  (`python -m collector search <tekst> --type <typ>`), uruchamiany przez stronę jak przy pobieraniu.
+- Komunikaty pojawiają się w prawym górnym rogu nad stroną; potwierdzenia znikają same, błędy do zamknięcia.
+  Pobranie wielu instrumentów kończy się jednym podsumowaniem, a osobno pokazywane są tylko ostrzeżenia,
+  błędy i wyzwolone alerty.
 - Wykresy są po polsku (nazwy miesięcy, przecinek dziesiętny, podpowiedzi paska narzędzi) dzięki
   słownikowi `web/dashboard/static/dashboard/plotly-locale-pl.js`. Przy akcjach oś czasu pomija weekendy.
 - Przyciski pobierania i dodawania uruchamiają collector jako osobny proces (`python -m collector ...`),
@@ -140,7 +145,7 @@ python -m collector fetch                         # wszystkie aktywne instrument
 python -m collector fetch --symbol AAPL --days 30 # wybrane symbole, ostatnie 30 dni
 python -m collector fetch --interval 1h           # tylko świece godzinowe (1d - tylko dzienne)
 python -m collector list                          # instrumenty i liczba notowań
-python -m collector search orlen                  # podpowiedzi instrumentów (JSON), bez bazy danych
+python -m collector search orlen --type stock     # podpowiedzi instrumentów (JSON), bez bazy danych
 ```
 
 - Pierwsze pobranie obejmuje rok wstecz, kolejne zaczynają od ostatniego zapisanego dnia.

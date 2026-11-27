@@ -233,6 +233,19 @@ class InstrumentManagementTests(TestCase):
 
 
 class CollectorRunnerTests(SimpleTestCase):
+    def test_summary_replaces_per_instrument_info(self):
+        """Przy podsumowaniu pobierania komunikaty INFO o instrumentach są pomijane, ostrzeżenia i błędy zostają."""
+        output = (
+            "2026-11-25 12:00:00,1 INFO collector: AAPL 1d: od 2026-11-24 zapisano notowań: 1\n"
+            "2026-11-25 12:00:00,2 ERROR collector: MSFT 1d: HTTP 500\n"
+            "2026-11-25 12:00:00,3 INFO collector.summary: Pobrano notowania instrumentów: 1 z 2\n"
+            "2026-11-25 12:00:00,4 WARNING collector: Alert AAPL: cena co najmniej 1 USD (obecnie 2 USD)\n"
+        )
+        self.assertEqual(parse_log(output), [
+            ("ERROR", "MSFT 1d: HTTP 500"), ("INFO", "Pobrano notowania instrumentów: 1 z 2"),
+            ("WARNING", "Alert AAPL: cena co najmniej 1 USD (obecnie 2 USD)"),
+        ])
+
     def test_log_lines_are_parsed_with_level(self):
         """Z wyjścia collectora brane są tylko linie logu, razem z poziomem."""
         output = (
@@ -811,12 +824,13 @@ class NamingAndSearchTests(TestCase):
         hits = [{"symbol": "PKN.WA", "exchange": "WSE", **orlen}, {"symbol": "PSKOF", "exchange": "OTC", **orlen}]
         url = reverse("dashboard:instrument_search")
         with mock.patch("dashboard.views.search_instruments", return_value=hits) as search:
-            data = self.client.get(url, {"q": "orlen"}).json()
+            data = self.client.get(url, {"q": "orlen", "type": "stock"}).json()
             self.assertEqual([r["added"] for r in data["results"]], [True, False])
-            self.assertEqual(self.client.get(url, {"q": "o"}).json(), {"results": []})
-            self.assertEqual(search.call_count, 1)
+            self.assertEqual(self.client.get(url, {"q": "o", "type": "stock"}).json(), {"results": []})
+            self.assertEqual(self.client.get(url, {"q": "orlen", "type": "fx"}).json(), {"results": []})
+            search.assert_called_once_with("orlen", "stock")
         with mock.patch("dashboard.views.search_instruments", side_effect=RuntimeError("Yahoo nie odpowiada")):
-            response = self.client.get(url, {"q": "orlen"})
+            response = self.client.get(url, {"q": "orlen", "type": "stock"})
         self.assertEqual((response.status_code, response.json()["error"]), (502, "Yahoo nie odpowiada"))
 
     def test_add_passes_display_name_from_suggestion(self):

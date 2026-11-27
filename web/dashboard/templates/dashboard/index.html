@@ -129,7 +129,8 @@
                         <td>
                             {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}
                             <a href="{% url 'dashboard:instrument_detail' row.instrument.pk %}?days={{ days }}">{{ row.name }}</a>
-                            <span class="muted">{{ row.instrument.symbol }} · {{ row.instrument.name|truncatechars:40 }}</span>
+                            <span class="muted">{{ row.instrument.symbol }}</span>
+                            <div class="fullname">{{ row.instrument.name }}</div>
                         </td>
                         <td>{{ row.summary.last_close|price }} {{ row.instrument.currency }}</td>
                         <td>{{ row.summary.change_1d_pct|signed_pct }}</td>

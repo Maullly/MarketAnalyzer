@@ -56,6 +56,15 @@ class FetchRunTests(TestCase):
         self.assertEqual(run.status, FetchRun.Status.PARTIAL)
         self.assertIn("BBB 1d: brak danych dla BBB", run.errors)
 
+    def test_run_ends_with_summary_line(self):
+        """Pobieranie kończy się jedną linią podsumowania z liczbą instrumentów i notowań."""
+        with self.assertLogs("collector.summary", "INFO") as logs:
+            self.fetch(StubProvider(failing={"BBB"}))
+        self.assertEqual(
+            logs.output,
+            ["INFO:collector.summary:Pobrano notowania instrumentów: 1 z 2, zapisano notowań: 2, z błędem: 1"],
+        )
+
     def test_interval_option_limits_fetch_to_daily_quotes(self):
         """Opcja --interval 1d pobiera tylko notowania dzienne."""
         self.assertEqual(self.fetch(StubProvider(), "--interval", "1d"), 0)

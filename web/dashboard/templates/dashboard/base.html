@@ -49,8 +49,21 @@
         .button.danger { background: var(--surface); color: var(--delta-down); border-color: var(--border); }
         .button.small { padding: 4px 10px; font-size: 13px; }
         .inline { display: inline; }
-        .messages { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 6px; }
-        .message { padding: 10px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); font-size: 14px; }
+        .messages {
+            list-style: none; padding: 0; margin: 0; display: grid; gap: 8px;
+            position: fixed; top: 68px; right: 16px; z-index: 50; width: min(400px, calc(100vw - 32px));
+        }
+        .message {
+            display: flex; align-items: flex-start; gap: 6px; padding: 10px 12px 10px 14px; border-radius: 8px;
+            border: 1px solid var(--border); background: var(--surface); font-size: 14px;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); transition: opacity 0.3s, transform 0.3s;
+        }
+        .message.leaving { opacity: 0; transform: translateX(16px); }
+        .message .text { flex: 1; }
+        .message .close {
+            border: 0; background: none; padding: 0 2px; font-size: 18px; line-height: 1; cursor: pointer;
+            color: var(--text-secondary);
+        }
         .message::before { font-weight: 700; margin-right: 6px; }
         .message.success::before { content: "✓"; color: var(--delta-up); }
         .message.warning::before { content: "!"; color: #9a6700; }
@@ -138,6 +151,7 @@
         td a:hover { text-decoration: underline; }
         .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; }
         .muted { color: var(--text-secondary); font-weight: 400; }
+        .fullname { white-space: normal; font-size: 12px; color: var(--text-secondary); max-width: 340px; }
         .delta.up { color: var(--delta-up); }
         .delta.down { color: var(--delta-down); }
         .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 12px; }
@@ -167,13 +181,24 @@
     {% if messages %}
         <ul class="messages" role="status">
             {% for message in messages %}
-                <li class="message {{ message.tags }}">{{ message }}</li>
+                <li class="message {{ message.tags }}"><span class="text">{{ message }}</span><button type="button" class="close" aria-label="Zamknij">×</button></li>
             {% endfor %}
         </ul>
     {% endif %}
     {% block content %}{% endblock %}
 </main>
 <script>
+    // Komunikaty pojawiają się nad stroną; sukcesy i ostrzeżenia znikają same, błędy zostają do zamknięcia.
+    document.querySelectorAll(".message").forEach(function (message) {
+        function dismiss() {
+            message.classList.add("leaving");
+            setTimeout(function () { message.remove(); }, 300);
+        }
+        message.querySelector(".close").addEventListener("click", dismiss);
+        if (!message.classList.contains("error")) {
+            setTimeout(dismiss, message.classList.contains("warning") ? 12000 : 6000);
+        }
+    });
     // Pobieranie danych trwa kilka sekund - blokada przycisku chroni przed podwójnym uruchomieniem collectora.
     document.querySelectorAll("form[data-busy]").forEach(function (form) {
         form.addEventListener("submit", function (event) {

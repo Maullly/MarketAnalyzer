@@ -9,8 +9,11 @@ from .base import Bar, InstrumentInfo, IntradayBar, ProviderError, SearchHit, ge
 
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
-# Typy Yahoo obsługiwane przez aplikację; ETF traktujemy jak akcję, a kryptowaluty jako wskazówkę pary Binance.
-SEARCH_TYPES = {"EQUITY": "stock", "ETF": "stock", "INDEX": "index", "CRYPTOCURRENCY": "crypto"}
+# Typy Yahoo obsługiwane przez aplikację: ETF pasuje do akcji i do indeksów (fundusz odwzorowujący indeks),
+# a kryptowaluta jest wskazówką pary Binance.
+SEARCH_TYPES = {
+    "EQUITY": ("stock",), "ETF": ("stock", "index"), "INDEX": ("index",), "CRYPTOCURRENCY": ("crypto",),
+}
 # Yahoo podaje ceny jako liczby zmiennoprzecinkowe z szumem w dalszych cyfrach, a cztery miejsca
 # wystarczają dla notowań akcji.
 PRICE_STEP = Decimal("0.0001")
@@ -50,7 +53,7 @@ class YahooProvider:
         result = self._chart(symbol, self._period(start), interval="1h")
         return [bar for bar in parse_hourly_chart(result) if bar.timestamp >= start]
 
-    def search(self, query: str, limit: int = 10) -> list[SearchHit]:
+    def search(self, query: str, limit: int = 20) -> list[SearchHit]:
         """Wyszukuje instrumenty po nazwie albo symbolu; kryptowaluty mają symbol Yahoo, np. BTC-USD."""
         data = get_json(SEARCH_URL, {"q": query, "quotesCount": limit, "newsCount": 0, "listsCount": 0})
         return parse_search(data)
@@ -109,9 +112,9 @@ def parse_search(data: dict) -> list[SearchHit]:
     """Zamienia odpowiedź wyszukiwarki Yahoo na wyniki obsługiwanych typów; nazwa pełna, gdy jest dostępna."""
     hits = []
     for quote in data.get("quotes") or []:
-        instrument_type = SEARCH_TYPES.get(quote.get("quoteType"))
-        if not instrument_type or not quote.get("symbol"):
+        instrument_types = SEARCH_TYPES.get(quote.get("quoteType"))
+        if not instrument_types or not quote.get("symbol"):
             continue
         name = quote.get("longname") or quote.get("shortname") or quote["symbol"]
-        hits.append(SearchHit(quote["symbol"], name.strip(), instrument_type, quote.get("exchDisp") or ""))
+        hits.append(SearchHit(quote["symbol"], name.strip(), instrument_types, quote.get("exchDisp") or ""))
     return hits

@@ -110,8 +110,13 @@ class AddInstrumentTests(TestCase):
 
     def test_display_name_is_derived_or_taken_from_argument(self):
         """Krótka nazwa: para Binance - waluta bazowa, spółka - nazwa bez formy prawnej, albo podana wprost."""
-        self.assertEqual(service.default_display_name("BTC/USDT", "crypto"), "BTC")
-        self.assertEqual(service.default_display_name("Apple Inc.", "stock"), "Apple")
+        from market.naming import display_name_for
+
+        self.assertEqual(display_name_for("BTC/USDT", "BTCUSDT", "crypto"), "BTC")
+        self.assertEqual(display_name_for("Apple Inc.", "AAPL", "stock"), "Apple")
+        long_name = "Powszechna Kasa Oszczednosci Bank Polski Spólka Akcyjna"
+        self.assertEqual(display_name_for(long_name, "PKO.WA", "stock"), "PKO")
+        self.assertEqual(display_name_for("WIG20 D.WIND PLN", "WIG20.WA", "index"), "WIG20")
         with mock.patch.object(service, "provider_for", return_value=FakeProvider([])):
             instrument = service.add_instrument("other", "crypto", display_name="Inna")
         self.assertEqual(instrument.display_name, "Inna")
