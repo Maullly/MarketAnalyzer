@@ -49,6 +49,11 @@ class Instrument(models.Model):
         """Czytelna nazwa do wyświetlania: krótka nazwa, a bez niej symbol."""
         return self.display_name or self.symbol
 
+    @property
+    def title(self) -> str:
+        """Nazwa do komunikatów: krótka nazwa z symbolem, np. „Apple (AAPL)”, a bez krótkiej nazwy sam symbol."""
+        return f"{self.label} ({self.symbol})" if self.label != self.symbol else self.symbol
+
     def latest_close(self) -> "LatestClose | None":
         """Zwraca najnowszą cenę zamknięcia ze świecy godzinowej albo dziennej; None, gdy brak notowań."""
         daily = self.quotes.order_by("-trade_date").values("trade_date", "close").first()
@@ -240,7 +245,7 @@ class Alert(models.Model):
         constraints = [models.CheckConstraint(condition=Q(threshold__gt=0), name="alert_threshold_positive")]
 
     def __str__(self) -> str:
-        return f"{self.instrument.symbol}: {self.describe()}"
+        return f"{self.instrument.title}: {self.describe()}"
 
     @property
     def is_triggered(self) -> bool:
@@ -312,7 +317,7 @@ class Position(models.Model):
 
     def __str__(self) -> str:
         price = f"{format_number(self.price)} {self.instrument.currency}"
-        return f"{format_number(self.quantity)} × {self.instrument.symbol} po {price}"
+        return f"{format_number(self.quantity)} × {self.instrument.title} po {price}"
 
     @property
     def cost(self) -> Decimal:

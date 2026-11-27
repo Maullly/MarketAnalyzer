@@ -52,7 +52,7 @@ def cmd_add(args) -> int:
     from .service import add_instrument
 
     instrument = add_instrument(args.symbol, args.instrument_type, args.name, args.display_name)
-    log.info("Dodano %s - %s [%s, %s]", instrument.symbol, instrument.name, instrument.currency, instrument.exchange)
+    log.info("Dodano %s - %s [%s, %s]", instrument.title, instrument.name, instrument.currency, instrument.exchange)
     return 0
 
 
@@ -81,8 +81,8 @@ def cmd_fetch(args) -> int:
                     result = collect(instrument, args.days, interval)
                 except ProviderError as exc:
                     failed = True
-                    errors.append(f"{instrument.symbol} {interval}: {exc}")
-                    log.error("%s %s: %s", instrument.symbol, interval, exc)
+                    errors.append(f"{instrument.title} {interval}: {exc}")
+                    log.error("%s %s: %s", instrument.title, interval, exc)
                     continue
                 run.quotes_saved += result.saved
                 start = result.start
@@ -110,7 +110,7 @@ def cmd_fetch(args) -> int:
         run.instruments_ok, total, run.quotes_saved, failed,
     )
     for alert in check_alerts(instruments):
-        log.warning("Alert %s: %s (obecnie %s)", alert.instrument.symbol, alert.describe(), describe_value(alert))
+        log.warning("Alert %s: %s (obecnie %s)", alert.instrument.title, alert.describe(), describe_value(alert))
     return 1 if run.instruments_failed else 0
 
 
