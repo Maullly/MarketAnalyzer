@@ -5,15 +5,17 @@ from market.models import Alert, Instrument, Position
 
 
 class AddInstrumentForm(forms.Form):
-    """Formularz dodania instrumentu: symbol w zapisie dostawcy danych i typ instrumentu."""
+    """Formularz dodania instrumentu: symbol w zapisie dostawcy danych, typ i opcjonalnie krótka nazwa."""
 
     symbol = forms.CharField(
         label="Symbol",
         max_length=32,
         validators=[RegexValidator(r"^[A-Za-z0-9.\-^=]+$", "Dozwolone są litery, cyfry oraz znaki . - ^ =")],
-        widget=forms.TextInput(attrs={"placeholder": "np. AAPL, CDR.WA, BTCUSDT", "autocomplete": "off"}),
+        widget=forms.TextInput(attrs={"placeholder": "np. orlen, apple, bitcoin, CDR.WA", "autocomplete": "off"}),
     )
     instrument_type = forms.ChoiceField(label="Typ", choices=Instrument.Type.choices)
+    # Krótką nazwę wypełnia wybór podpowiedzi; bez niej collector wylicza ją z nazwy od dostawcy.
+    display_name = forms.CharField(required=False, max_length=60, widget=forms.HiddenInput)
 
     def clean_symbol(self):
         return self.cleaned_data["symbol"].strip().upper()
@@ -30,7 +32,7 @@ class AlertForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["instrument"].queryset = Instrument.objects.filter(is_active=True).order_by("symbol")
-        self.fields["instrument"].label_from_instance = lambda i: f"{i.symbol} ({i.currency})"
+        self.fields["instrument"].label_from_instance = lambda i: f"{i.label} ({i.symbol}, {i.currency})"
 
     def clean_threshold(self):
         threshold = self.cleaned_data["threshold"]
@@ -54,7 +56,7 @@ class PositionForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["instrument"].queryset = Instrument.objects.filter(is_active=True).order_by("symbol")
-        self.fields["instrument"].label_from_instance = lambda i: f"{i.symbol} ({i.currency})"
+        self.fields["instrument"].label_from_instance = lambda i: f"{i.label} ({i.symbol}, {i.currency})"
 
     def clean(self):
         data = super().clean()

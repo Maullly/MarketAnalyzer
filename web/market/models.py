@@ -9,6 +9,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 
+
 class Instrument(models.Model):
     """Instrument finansowy (akcja, kryptowaluta albo indeks), dla którego collector pobiera notowania."""
 
@@ -21,6 +22,9 @@ class Instrument(models.Model):
     # Symbol w zapisie dostawcy danych, np. AAPL, CDR.WA, BTC-USD.
     symbol = models.CharField("symbol", max_length=32)
     name = models.CharField("nazwa", max_length=200)
+    display_name = models.CharField(
+        "krótka nazwa", max_length=60, blank=True, help_text="Nazwa wyświetlana na wykresach i listach, np. Apple."
+    )
     instrument_type = models.CharField("typ", max_length=10, choices=Type.choices)
     currency = models.CharField(
         "waluta notowań", max_length=10, help_text="Kod ISO 4217 (USD, PLN) albo stablecoina (USDT)."
@@ -39,6 +43,11 @@ class Instrument(models.Model):
 
     def __str__(self) -> str:
         return f"{self.symbol} ({self.name})"
+
+    @property
+    def label(self) -> str:
+        """Czytelna nazwa do wyświetlania: krótka nazwa, a bez niej symbol."""
+        return self.display_name or self.symbol
 
     def latest_close(self) -> "LatestClose | None":
         """Zwraca najnowszą cenę zamknięcia ze świecy godzinowej albo dziennej; None, gdy brak notowań."""

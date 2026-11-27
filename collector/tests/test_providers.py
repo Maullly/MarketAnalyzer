@@ -99,3 +99,35 @@ class HourlyParserTests(TestCase):
         oldest = datetime.datetime.now(datetime.UTC) - yahoo.HOURLY_HISTORY_LIMIT
         self.assertEqual(params["interval"], "1h")
         self.assertAlmostEqual(params["period1"], oldest.timestamp(), delta=60)
+
+
+class SearchTests(TestCase):
+    def test_yahoo_search_keeps_supported_types_with_full_name(self):
+        """Wyszukiwarka Yahoo daje akcje, ETF, indeksy i kryptowaluty z pełną nazwą, pomija kontrakty terminowe."""
+        data = {"quotes": [
+            {"symbol": "PKN.WA", "shortname": "PKN C.XWAR PLN", "longname": "Orlen S.A.", "quoteType": "EQUITY",
+             "exchDisp": "WSE"},
+            {"symbol": "BTC=F", "shortname": "Bitcoin Futures", "quoteType": "FUTURE", "exchDisp": "CME"},
+            {"symbol": "BTC-USD", "shortname": "Bitcoin USD", "quoteType": "CRYPTOCURRENCY", "exchDisp": "CCC"},
+        ]}
+        hits = yahoo.parse_search(data)
+        self.assertEqual([(h.symbol, h.name, h.instrument_type) for h in hits],
+                         [("PKN.WA", "Orlen S.A.", "stock"), ("BTC-USD", "Bitcoin USD", "crypto")])
+
+    def test_crypto_from_yahoo_becomes_binance_pair(self):
+        """Kryptowaluta z Yahoo (BTC-USD) staje się istniejącą parą Binance z czytelną nazwą."""
+        from collector import search
+        from collector.providers.base import SearchHit
+
+        hits = [
+            SearchHit("BTC-USD", "Bitcoin USD", "crypto", "CCC"),
+            SearchHit("IBIT", "iShares Bitcoin Trust ETF", "stock", "NASDAQ"),
+        ]
+        yahoo_provider = mock.Mock(search=mock.Mock(return_value=hits))
+        binance_provider = mock.Mock(existing_pairs=mock.Mock(return_value={"BTCUSDT"}))
+        with mock.patch.dict(search.PROVIDERS, {"stock": yahoo_provider, "crypto": binance_provider}):
+            results = search.search("bitcoin")
+        self.assertEqual(
+            [(r.symbol, r.instrument_type, r.display_name) for r in results],
+            [("BTCUSDT", "crypto", "Bitcoin"), ("IBIT", "stock", "iShares Bitcoin Trust ETF")],
+        )

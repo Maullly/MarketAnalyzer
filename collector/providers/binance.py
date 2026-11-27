@@ -1,5 +1,6 @@
 """Dostawca notowań kryptowalut: publiczne API Binance (bez klucza)."""
 
+import json
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
@@ -29,6 +30,17 @@ class BinanceProvider:
             currency=pair["quoteAsset"],
             exchange="Binance",
         )
+
+    def existing_pairs(self, symbols: list[str]) -> set[str]:
+        """Zwraca te z podanych par, którymi Binance obecnie handluje."""
+        if not symbols:
+            return set()
+        try:
+            data = get_json(f"{BASE_URL}/exchangeInfo", {"symbols": json.dumps(symbols, separators=(",", ":"))})
+        except ProviderError:
+            # Binance odrzuca całe zapytanie, gdy choć jednej pary nie zna, więc sprawdzamy je wtedy pojedynczo.
+            return {s for s in symbols if len(symbols) > 1 and self.existing_pairs([s])}
+        return {pair["symbol"] for pair in data.get("symbols", []) if pair.get("status") == "TRADING"}
 
     def daily_bars(self, symbol: str, start: date) -> list[Bar]:
         start_ms = int(datetime.combine(start, time.min, tzinfo=UTC).timestamp() * 1000)

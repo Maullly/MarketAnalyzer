@@ -1,6 +1,7 @@
 """Wiersz poleceń collectora: `python -m collector <polecenie>`, uruchamiany z katalogu głównego repozytorium."""
 
 import argparse
+import json
 import logging
 import sys
 from pathlib import Path
@@ -23,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("symbol", help="symbol dostawcy, np. AAPL, CDR.WA, BTCUSDT, ^GSPC")
     add.add_argument("--type", required=True, choices=["stock", "crypto", "index"], dest="instrument_type")
     add.add_argument("--name", help="własna nazwa zamiast nazwy z API")
+    add.add_argument("--display-name", help="krótka nazwa do wyświetlania (domyślnie wyliczana z nazwy)")
 
     fetch = commands.add_parser("fetch", help="pobierz notowania aktywnych instrumentów")
     fetch.add_argument("--symbol", nargs="+", help="tylko wskazane symbole")
@@ -37,13 +39,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("list", help="pokaż instrumenty i liczbę notowań dziennych i godzinowych")
+
+    search = commands.add_parser("search", help="wyszukaj instrumenty po nazwie albo symbolu (wynik JSON)")
+    search.add_argument("query", help="np. orlen, apple, bitcoin, SOLUSDT")
     return parser
 
 
 def cmd_add(args) -> int:
     from .service import add_instrument
 
-    instrument = add_instrument(args.symbol, args.instrument_type, args.name)
+    instrument = add_instrument(args.symbol, args.instrument_type, args.name, args.display_name)
     log.info("Dodano %s - %s [%s, %s]", instrument.symbol, instrument.name, instrument.currency, instrument.exchange)
     return 0
 
@@ -115,6 +120,13 @@ def cmd_list(args) -> int:
     return 0
 
 
+def cmd_search(args) -> int:
+    from .search import search
+
+    print(json.dumps([s.as_dict() for s in search(args.query)], ensure_ascii=False))
+    return 0
+
+
 def configure_logging(log_file: str | None) -> None:
     """Kieruje log na standardowe wyjście błędów i opcjonalnie do pliku (katalog tworzony w razie potrzeby)."""
     handlers: list[logging.Handler] = []
@@ -135,9 +147,13 @@ def main(argv: list[str] | None = None) -> int:
     # Znaczniki przebiegu tylko w logu z pliku, żeby nie trafiały do komunikatów na stronie WWW.
     if args.log_file:
         log.info("=== start: %s", args.command)
-    handlers = {"add": cmd_add, "fetch": cmd_fetch, "list": cmd_list}
+    handlers = {"add": cmd_add, "fetch": cmd_fetch, "list": cmd_list, "search": cmd_search}
     try:
-        django_setup.setup()
+        # Wyszukiwanie nie korzysta z bazy, a bez startu Django podpowiedzi w formularzu pojawiają się szybciej.
+        if args.command == "search":
+            django_setup.add_web_to_path()
+        else:
+            django_setup.setup()
         code = handlers[args.command](args)
     except (ProviderError, ValueError) as exc:
         log.error("%s", exc)

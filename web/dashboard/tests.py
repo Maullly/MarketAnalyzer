@@ -79,18 +79,33 @@ class DashboardViewTests(TestCase):
         response = self.client.get(reverse("dashboard:index"))
         self.assertContains(response, "nie mają notowań w tym okresie")
 
-    def test_selection_limits_overview_and_is_remembered(self):
-        """Wybór instrumentów ogranicza przegląd i obowiązuje także przy kolejnym wejściu bez parametrów."""
-        aaa = self.instruments[0]
-        response = self.client.get(reverse("dashboard:index"), {"select": "1", "instrument": aaa.pk})
+    def test_instrument_removed_from_view_can_be_restored(self):
+        """Usunięcie z widoku chowa instrument na przeglądzie (dane zostają), a lista „Dodaj do widoku” go przywraca."""
+        aaa, bbb = self.instruments
+        url = reverse("dashboard:overview_visibility", args=[bbb.pk])
+        response = self.client.post(url, {"action": "hide"}, follow=True)
         self.assertEqual([row["instrument"] for row in response.context["rows"]], [aaa])
-        response = self.client.get(reverse("dashboard:index"))
-        self.assertEqual([row["instrument"] for row in response.context["rows"]], [aaa])
-
-    def test_empty_selection_shows_all(self):
-        """Odznaczenie wszystkich instrumentów pokazuje wszystkie zamiast pustej strony."""
-        response = self.client.get(reverse("dashboard:index"), {"select": "1"})
+        self.assertEqual(response.context["hidden_from_view"], [bbb])
+        self.assertTrue(Instrument.objects.filter(pk=bbb.pk, is_active=True).exists())
+        response = self.client.post(url, {"action": "show"}, follow=True)
         self.assertEqual(len(response.context["rows"]), 2)
+
+    def test_all_removed_from_view_shows_hint(self):
+        """Gdy wszystkie instrumenty usunięto z widoku, przegląd podpowiada, jak je przywrócić."""
+        for instrument in self.instruments:
+            self.client.post(reverse("dashboard:overview_visibility", args=[instrument.pk]), {"action": "hide"})
+        self.assertContains(self.client.get(reverse("dashboard:index")), "Wszystkie instrumenty usunięto z widoku")
+
+    def test_remove_dialog_offers_full_deletion_back_to_overview(self):
+        """Okno usuwania z przeglądu prowadzi do usunięcia całkowitego, po którym wraca na przegląd."""
+        aaa = self.instruments[0]
+        response = self.client.get(reverse("dashboard:index"))
+        self.assertContains(response, f'data-delete-url="{reverse("dashboard:instrument_delete", args=[aaa.pk])}"')
+        response = self.client.post(
+            reverse("dashboard:instrument_delete", args=[aaa.pk]), {"next": reverse("dashboard:index")}
+        )
+        self.assertRedirects(response, reverse("dashboard:index"))
+        self.assertFalse(Instrument.objects.filter(pk=aaa.pk).exists())
 
     def test_invalid_period_falls_back_to_default(self):
         """Nieobsługiwany okres w adresie daje okres domyślny zamiast błędu."""
@@ -727,11 +742,6 @@ class ReviewFixTests(TestCase):
         from .views import _instrument_colors
         self.assertEqual(_instrument_colors()[second.pk], charts.SERIES_COLORS[1])
 
-    def test_non_ascii_digit_in_selection_is_ignored(self):
-        """Cyfra spoza ASCII w parametrze wyboru instrumentów jest pomijana zamiast dawać błąd 500."""
-        response = self.client.get(reverse("dashboard:index"), {"select": "1", "instrument": "²"})
-        self.assertContains(response, "Nie wybrano żadnego instrumentu")
-
     def test_timeout_finishes_running_fetch_run(self):
         """Przekroczenie limitu czasu przez collector kończy jego przebieg w historii jako błąd."""
         import subprocess
@@ -748,3 +758,62 @@ class ReviewFixTests(TestCase):
         run = FetchRun.objects.get()
         self.assertEqual(run.status, FetchRun.Status.ERROR)
         self.assertIn("nie zakończył pracy", run.errors)
+
+
+class NamingAndSearchTests(TestCase):
+    def test_short_name_drops_legal_form(self):
+        """Krótka nazwa nie zawiera formy prawnej spółki."""
+        from market.naming import short_name
+
+        cases = {
+            "Apple Inc.": "Apple", "Microsoft Corporation": "Microsoft", "CD Projekt Red S.A.": "CD Projekt Red",
+            "Powszechna Kasa Oszczednosci Bank Polski Spólka Akcyjna": "Powszechna Kasa Oszczednosci Bank Polski",
+            "S&P 500": "S&P 500",
+        }
+        for name, expected in cases.items():
+            self.assertEqual(short_name(name), expected)
+
+    def test_label_and_rename(self):
+        """Instrument wyświetla się krótką nazwą; pusta nazwa przywraca symbol."""
+        instrument = Instrument.objects.create(
+            symbol="CDR.WA", name="CD Projekt Red S.A.", display_name="CD Projekt Red", instrument_type="stock",
+            currency="PLN",
+        )
+        self.assertContains(self.client.get(reverse("dashboard:index")), "CD Projekt Red")
+        url = reverse("dashboard:instrument_rename", args=[instrument.pk])
+        self.client.post(url, {"display_name": "  CD Projekt  "})
+        instrument.refresh_from_db()
+        self.assertEqual(instrument.label, "CD Projekt")
+        self.client.post(url, {"display_name": ""})
+        instrument.refresh_from_db()
+        self.assertEqual(instrument.label, "CDR.WA")
+
+    def test_duplicate_labels_get_symbol_in_chart_names(self):
+        """Dwie serie o tej samej krótkiej nazwie dostają na wykresie symbol, żeby się nie nadpisały."""
+        from .views import chart_names
+
+        a, b = (Instrument(pk=pk, symbol=s, display_name="Orlen") for pk, s in ((1, "PKN.WA"), (2, "PSKOF")))
+        self.assertEqual(chart_names([a, b]), {1: "Orlen (PKN.WA)", 2: "Orlen (PSKOF)"})
+
+    def test_search_endpoint_marks_added_instruments(self):
+        """Podpowiedzi zawierają znacznik instrumentów już dodanych, a błąd wyszukiwarki trafia do pola `error`."""
+        Instrument.objects.create(symbol="PKN.WA", name="Orlen", instrument_type="stock", currency="PLN")
+        orlen = {"instrument_type": "stock", "name": "Orlen S.A.", "display_name": "Orlen"}
+        hits = [{"symbol": "PKN.WA", "exchange": "WSE", **orlen}, {"symbol": "PSKOF", "exchange": "OTC", **orlen}]
+        url = reverse("dashboard:instrument_search")
+        with mock.patch("dashboard.views.search_instruments", return_value=hits) as search:
+            data = self.client.get(url, {"q": "orlen"}).json()
+            self.assertEqual([r["added"] for r in data["results"]], [True, False])
+            self.assertEqual(self.client.get(url, {"q": "o"}).json(), {"results": []})
+            self.assertEqual(search.call_count, 1)
+        with mock.patch("dashboard.views.search_instruments", side_effect=RuntimeError("Yahoo nie odpowiada")):
+            response = self.client.get(url, {"q": "orlen"})
+        self.assertEqual((response.status_code, response.json()["error"]), (502, "Yahoo nie odpowiada"))
+
+    def test_add_passes_display_name_from_suggestion(self):
+        """Krótka nazwa wybrana z podpowiedzi trafia do polecenia collectora."""
+        with mock.patch("dashboard.views.run_collector", return_value=RunResult(ok=False)) as run:
+            self.client.post(reverse("dashboard:instrument_add"), {
+                "symbol": "pkn.wa", "instrument_type": "stock", "display_name": "Orlen",
+            })
+        run.assert_called_once_with("add", "PKN.WA", "--type", "stock", "--display-name", "Orlen")

@@ -1,5 +1,6 @@
 """Uruchamianie collectora jako osobnego procesu z poziomu aplikacji WWW."""
 
+import json
 import os
 import re
 import subprocess
@@ -11,6 +12,7 @@ from django.utils import timezone
 from market.models import FetchRun
 
 TIMEOUT_SECONDS = 180
+SEARCH_TIMEOUT_SECONDS = 20
 # Format linii logu collectora: data, godzina, poziom, nazwa loggera i treść po dwukropku.
 LOG_LINE = re.compile(r"^\S+ \S+ (INFO|WARNING|ERROR) [\w.]+: (.*)$")
 
@@ -28,17 +30,21 @@ def parse_log(output: str) -> list[tuple[str, str]]:
     return [(m.group(1), m.group(2)) for line in output.splitlines() if (m := LOG_LINE.match(line.strip()))]
 
 
-def run_collector(*args: str) -> RunResult:
-    """Uruchamia `python -m collector` z podanymi argumentami i czeka na zakończenie (najwyżej 3 minuty)."""
-    # Argumenty idą listą, bez powłoki, więc symbol wpisany w formularzu nie może wstrzyknąć polecenia.
+def _run(args: tuple[str, ...], timeout: int) -> subprocess.CompletedProcess:
+    """Uruchamia `python -m collector` i czeka na zakończenie; rzuca `subprocess.TimeoutExpired` po `timeout` s."""
+    # Argumenty idą listą, bez powłoki, więc tekst wpisany w formularzu nie może wstrzyknąć polecenia.
     command = [sys.executable, "-m", "collector", *args]
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    return subprocess.run(
+        command, cwd=settings.REPO_ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=timeout
+    )
+
+
+def run_collector(*args: str) -> RunResult:
+    """Uruchamia `python -m collector` z podanymi argumentami i czeka na zakończenie (najwyżej 3 minuty)."""
     started = timezone.now()
     try:
-        process = subprocess.run(
-            command, cwd=settings.REPO_ROOT, env=env, capture_output=True, text=True,
-            encoding="utf-8", timeout=TIMEOUT_SECONDS,
-        )
+        process = _run(args, TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         error = f"Collector nie zakończył pracy w {TIMEOUT_SECONDS} s."
         # Zabity proces nie zapisze wyniku, więc jego przebieg kończymy tutaj; zapisane notowania zostają.
@@ -50,3 +56,15 @@ def run_collector(*args: str) -> RunResult:
     if process.returncode != 0 and not messages:
         messages = [("ERROR", f"Collector zakończył się kodem {process.returncode}.")]
     return RunResult(ok=process.returncode == 0, messages=messages)
+
+
+def search_instruments(query: str) -> list[dict]:
+    """Zwraca podpowiedzi z `python -m collector search`; rzuca `RuntimeError`, gdy wyszukiwanie zawiedzie."""
+    try:
+        process = _run(("search", query), SEARCH_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Wyszukiwarka nie odpowiedziała na czas.") from None
+    if process.returncode != 0:
+        messages = parse_log(process.stderr)
+        raise RuntimeError(messages[-1][1] if messages else "Wyszukiwanie nie powiodło się.")
+    return json.loads(process.stdout)

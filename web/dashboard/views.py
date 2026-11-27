@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.db.models import Count, F, Max, OuterRef, Subquery
 from django.db.models.functions import Coalesce
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -13,7 +13,7 @@ from django.views.decorators.http import require_POST
 from market.models import Alert, FetchRun, Instrument, IntradayQuote, Position
 
 from . import analysis, charts, exports
-from .collector_runner import RunResult, run_collector
+from .collector_runner import RunResult, run_collector, search_instruments
 from .forms import AddInstrumentForm, AlertForm, PositionForm
 
 PERIODS = [30, 90, 180, 365]
@@ -22,7 +22,7 @@ DAILY, HOURLY = "1d", "1h"
 # Okresy wykresów godzinowych w dniach; najdłuższy mieści się w historii pobieranej przez collector.
 HOURLY_PERIODS = [7, 14, 30, 60]
 DEFAULT_HOURLY_PERIOD = 14
-SELECTION_SESSION_KEY = "selected_instruments"
+HIDDEN_SESSION_KEY = "hidden_instruments"
 MESSAGE_LEVELS = {"INFO": messages.SUCCESS, "WARNING": messages.WARNING, "ERROR": messages.ERROR}
 
 
@@ -75,16 +75,15 @@ def _instrument_colors() -> dict[int, str]:
 
 
 def _selected_ids(request, active: list[Instrument]) -> set[int]:
-    """Zwraca identyfikatory instrumentów wybranych na przeglądzie; wybór pamięta sesja, domyślnie wszystkie."""
-    active_ids = {i.pk for i in active}
-    if "select" in request.GET:
-        chosen = {int(pk) for pk in request.GET.getlist("instrument") if pk.isdecimal()}
-        request.session[SELECTION_SESSION_KEY] = sorted(chosen)
-        if not chosen & active_ids:
-            messages.warning(request, "Nie wybrano żadnego instrumentu - pokazuję wszystkie.")
-    else:
-        chosen = set(request.session.get(SELECTION_SESSION_KEY, []))
-    return (chosen & active_ids) or active_ids
+    """Zwraca identyfikatory instrumentów widocznych na przeglądzie: aktywne poza usuniętymi z widoku w tej sesji."""
+    # Sesja pamięta usunięte z widoku, a nie wybrane, żeby nowo dodany instrument od razu był widoczny.
+    return {i.pk for i in active} - set(request.session.get(HIDDEN_SESSION_KEY, []))
+
+
+def chart_names(instruments: list[Instrument]) -> dict[int, str]:
+    """Zwraca nazwy serii wykresów: krótka nazwa, a przy powtórzeniu krótka nazwa z symbolem."""
+    labels = [i.label for i in instruments]
+    return {i.pk: i.label if labels.count(i.label) == 1 else f"{i.label} ({i.symbol})" for i in instruments}
 
 
 def _report(request, result: RunResult) -> None:
@@ -103,9 +102,10 @@ def _overview(request, days: int) -> dict:
     """Zwraca dane przeglądu: aktywne i wybrane instrumenty, wiersze statystyk oraz ceny zamknięcia do wykresów."""
     start = timezone.localdate() - timedelta(days=days)
     colors = _instrument_colors()
-    active = list(Instrument.objects.filter(is_active=True).order_by("symbol"))
+    active = sorted(Instrument.objects.filter(is_active=True), key=lambda i: i.label.lower())
     selected = _selected_ids(request, active)
 
+    names = chart_names(active)
     rows, closes = [], {}
     for instrument in active:
         if instrument.pk not in selected:
@@ -114,10 +114,13 @@ def _overview(request, days: int) -> dict:
         if df.empty:
             continue
         summary = analysis.summarize(df, analysis.PERIODS_PER_YEAR[instrument.instrument_type])
-        rows.append({"instrument": instrument, "summary": summary, "color": colors.get(instrument.pk)})
+        rows.append({
+            "instrument": instrument, "summary": summary, "color": colors.get(instrument.pk),
+            "name": names[instrument.pk],
+        })
         # Wykresy porównawcze mają tyle kolorów, ile palety; nadmiarowe instrumenty zostają w tabeli.
         if instrument.pk in colors:
-            closes[instrument.symbol] = df["close"]
+            closes[names[instrument.pk]] = df["close"]
     return {"active": active, "selected": selected, "rows": rows, "closes": closes, "colors": colors}
 
 
@@ -134,16 +137,42 @@ def index(request):
         "days": days,
         "periods": PERIODS,
         "rows": rows,
-        "uncharted": [row["instrument"].symbol for row in rows if not row["color"]],
-        "choices": [{"instrument": i, "color": colors.get(i.pk), "checked": i.pk in selected} for i in active],
+        "uncharted": [row["name"] for row in rows if not row["color"]],
+        "shown": [
+            {"instrument": i, "color": colors.get(i.pk), **_deletion_counts(i)} for i in active if i.pk in selected
+        ],
+        "hidden_from_view": [i for i in active if i.pk not in selected],
     }
     if closes:
-        symbol_colors = {row["instrument"].symbol: row["color"] for row in rows if row["color"]}
-        context["comparison_chart"] = charts.comparison_chart(analysis.normalized(closes), symbol_colors)
+        name_colors = {row["name"]: row["color"] for row in rows if row["color"]}
+        context["comparison_chart"] = charts.comparison_chart(analysis.normalized(closes), name_colors)
         context["plotly_js_url"] = charts.PLOTLY_JS_URL
     if len(closes) > 1:
         context["correlation_chart"] = charts.correlation_chart(analysis.returns_correlation(closes))
     return render(request, "dashboard/index.html", context)
+
+
+def _deletion_counts(instrument: Instrument) -> dict:
+    """Zwraca liczby danych kasowanych razem z instrumentem (do okna potwierdzenia)."""
+    return {
+        "quotes_count": instrument.quotes.count() + instrument.intraday_quotes.count(),
+        "positions_count": instrument.positions.count(),
+        "alerts_count": instrument.alerts.count(),
+    }
+
+
+@require_POST
+def overview_visibility(request, pk: int):
+    """Usuwa instrument z widoku przeglądu (`action=hide`) albo przywraca go (`action=show`); dane zostają."""
+    instrument = get_object_or_404(Instrument, pk=pk)
+    hidden = set(request.session.get(HIDDEN_SESSION_KEY, []))
+    if request.POST.get("action") == "show":
+        hidden.discard(instrument.pk)
+    else:
+        hidden.add(instrument.pk)
+        messages.success(request, f"{instrument.label} usunięto z widoku. Przywrócisz go listą „Dodaj do widoku”.")
+    request.session[HIDDEN_SESSION_KEY] = sorted(hidden)
+    return _redirect_back(request, reverse("dashboard:index"))
 
 
 def _benchmark_choice(request, instrument: Instrument) -> tuple[list[Instrument], Instrument | None]:
@@ -221,8 +250,9 @@ def instrument_detail(request, pk: int):
             context["comparison"] = comparison
             if comparison:
                 both_crypto = Instrument.Type.CRYPTO == instrument.instrument_type == benchmark.instrument_type
+                names = chart_names([instrument, benchmark])
                 context["benchmark_chart"] = charts.benchmark_chart(
-                    comparison.normalized, instrument.symbol, benchmark.symbol,
+                    comparison.normalized, names[instrument.pk], names[benchmark.pk],
                     _time_axis(instrument, comparison.normalized.index, interval, skip_weekends=not both_crypto),
                 )
     return render(request, "dashboard/instrument_detail.html", context)
@@ -271,7 +301,10 @@ def instrument_add(request):
         return redirect("dashboard:instrument_list")
 
     symbol, instrument_type = form.cleaned_data["symbol"], form.cleaned_data["instrument_type"]
-    result = run_collector("add", symbol, "--type", instrument_type)
+    display_name = form.cleaned_data["display_name"]
+    result = run_collector(
+        "add", symbol, "--type", instrument_type, *(["--display-name", display_name] if display_name else [])
+    )
     _report(request, result)
     if result.ok:
         _report(request, run_collector("fetch", "--symbol", symbol, "--trigger", "web"))
@@ -285,7 +318,7 @@ def instrument_toggle(request, pk: int):
     instrument.is_active = not instrument.is_active
     instrument.save(update_fields=["is_active"])
     state = "przywrócono" if instrument.is_active else "ukryto"
-    messages.success(request, f"{instrument.symbol}: {state}.")
+    messages.success(request, f"{instrument.label}: {state}.")
     return redirect("dashboard:instrument_list")
 
 
@@ -299,8 +332,33 @@ def instrument_delete(request, pk: int):
     extra = "".join(
         f", {label}: {n}" for label, n in (("pozycje portfela", positions), ("alerty", alerts)) if n
     )
-    messages.success(request, f"Usunięto {instrument.symbol} oraz notowania w liczbie {count}{extra}.")
+    messages.success(request, f"Usunięto {instrument.label} oraz notowania w liczbie {count}{extra}.")
+    return _redirect_back(request, reverse("dashboard:instrument_list"))
+
+
+@require_POST
+def instrument_rename(request, pk: int):
+    """Zmienia krótką nazwę instrumentu; pusta nazwa przywraca wyświetlanie symbolu."""
+    instrument = get_object_or_404(Instrument, pk=pk)
+    instrument.display_name = request.POST.get("display_name", "").strip()[:60]
+    instrument.save(update_fields=["display_name"])
+    messages.success(request, f"{instrument.symbol} wyświetla się teraz jako „{instrument.label}”.")
     return redirect("dashboard:instrument_list")
+
+
+def instrument_search(request):
+    """Zwraca podpowiedzi instrumentów dla zapytania `q` jako JSON (pole `results` albo `error`)."""
+    query = request.GET.get("q", "").strip()
+    if len(query) < 2:
+        return JsonResponse({"results": []})
+    try:
+        results = search_instruments(query[:50])
+    except RuntimeError as exc:
+        return JsonResponse({"results": [], "error": str(exc)}, status=502)
+    known = set(Instrument.objects.values_list("symbol", "instrument_type"))
+    for result in results:
+        result["added"] = (result["symbol"], result["instrument_type"]) in known
+    return JsonResponse({"results": results})
 
 
 @require_POST

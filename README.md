@@ -59,9 +59,9 @@ Etap 1 - szkielet projektu:
 
 | Strona | Zawartość |
 |---|---|
-| `/` przegląd | wybór instrumentów, tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
+| `/` przegląd | instrumenty na przeglądzie (× usuwa z widoku albo całkowicie, „Dodaj do widoku” przywraca), tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
 | `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, porównanie z indeksem, wykresy RSI i MACD, wolumen, pobranie danych tego instrumentu; świece dzienne albo godzinowe |
-| `/instruments/` | dodawanie instrumentów (z automatycznym pobraniem roku historii), ukrywanie i usuwanie |
+| `/instruments/` | dodawanie instrumentów z podpowiedziami (z automatycznym pobraniem roku historii), zmiana krótkiej nazwy, ukrywanie i usuwanie |
 | `/portfolio/` | portfel: dodawanie zakupów, dla każdej waluty podsumowanie (koszt, wartość, wynik), pozycje z udziałem, wykres i eksport CSV wartości w czasie |
 | `/alerts/` | alerty cenowe: dodawanie, lista z bieżącą wartością warunku, ponowne uzbrajanie i usuwanie |
 
@@ -70,7 +70,13 @@ Etap 1 - szkielet projektu:
   z okresami 7, 14, 30 i 60 dni. Wskaźniki (SMA, RSI, wstęgi Bollingera, MACD) liczone są wtedy na świecach
   godzinowych, np. RSI 14 obejmuje 14 godzin. Oś czasu pomija noce, weekendy i dni bez sesji, a godziny
   wyświetlane są w czasie polskim. Przegląd (`/`) pozostaje na notowaniach dziennych.
-- Wybór instrumentów na przeglądzie zapamiętuje sesja przeglądarki.
+- Instrumenty usunięte z widoku przeglądu zapamiętuje sesja przeglądarki; nowo dodany instrument jest widoczny od razu.
+- Instrument ma krótką nazwę (np. „Apple”, „CD Projekt Red”) używaną na wykresach i listach; tabele pokazują
+  obok symbol i pełną nazwę. Krótka nazwa powstaje z pełnej nazwy bez formy prawnej (S.A., Inc., Corporation),
+  dla pary Binance to nazwa kryptowaluty z podpowiedzi albo waluta bazowa. Zmienisz ją na stronie „Instrumenty”.
+- Formularz dodawania podpowiada instrumenty po nazwie albo symbolu (np. „orlen”, „bitcoin”): akcje, ETF i indeksy
+  z wyszukiwarki Yahoo, kryptowaluty jako istniejące pary Binance z USDT. Wyszukuje collector
+  (`python -m collector search <tekst>`), uruchamiany przez stronę jak przy pobieraniu.
 - Wykresy są po polsku (nazwy miesięcy, przecinek dziesiętny, podpowiedzi paska narzędzi) dzięki
   słownikowi `web/dashboard/static/dashboard/plotly-locale-pl.js`. Przy akcjach oś czasu pomija weekendy.
 - Przyciski pobierania i dodawania uruchamiają collector jako osobny proces (`python -m collector ...`),
@@ -134,6 +140,7 @@ python -m collector fetch                         # wszystkie aktywne instrument
 python -m collector fetch --symbol AAPL --days 30 # wybrane symbole, ostatnie 30 dni
 python -m collector fetch --interval 1h           # tylko świece godzinowe (1d - tylko dzienne)
 python -m collector list                          # instrumenty i liczba notowań
+python -m collector search orlen                  # podpowiedzi instrumentów (JSON), bez bazy danych
 ```
 
 - Pierwsze pobranie obejmuje rok wstecz, kolejne zaczynają od ostatniego zapisanego dnia.

@@ -5,9 +5,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from .base import Bar, InstrumentInfo, IntradayBar, ProviderError, get_json
+from .base import Bar, InstrumentInfo, IntradayBar, ProviderError, SearchHit, get_json
 
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
+# Typy Yahoo obsługiwane przez aplikację; ETF traktujemy jak akcję, a kryptowaluty jako wskazówkę pary Binance.
+SEARCH_TYPES = {"EQUITY": "stock", "ETF": "stock", "INDEX": "index", "CRYPTOCURRENCY": "crypto"}
 # Yahoo podaje ceny jako liczby zmiennoprzecinkowe z szumem w dalszych cyfrach, a cztery miejsca
 # wystarczają dla notowań akcji.
 PRICE_STEP = Decimal("0.0001")
@@ -46,6 +49,11 @@ class YahooProvider:
         start = max(start, datetime.now(UTC) - HOURLY_HISTORY_LIMIT)
         result = self._chart(symbol, self._period(start), interval="1h")
         return [bar for bar in parse_hourly_chart(result) if bar.timestamp >= start]
+
+    def search(self, query: str, limit: int = 10) -> list[SearchHit]:
+        """Wyszukuje instrumenty po nazwie albo symbolu; kryptowaluty mają symbol Yahoo, np. BTC-USD."""
+        data = get_json(SEARCH_URL, {"q": query, "quotesCount": limit, "newsCount": 0, "listsCount": 0})
+        return parse_search(data)
 
     @staticmethod
     def _period(start: datetime) -> dict:
@@ -95,3 +103,15 @@ def parse_hourly_chart(result: dict) -> list[IntradayBar]:
         for ts, values in rows
         if ts % HOUR_SECONDS == grid
     ]
+
+
+def parse_search(data: dict) -> list[SearchHit]:
+    """Zamienia odpowiedź wyszukiwarki Yahoo na wyniki obsługiwanych typów; nazwa pełna, gdy jest dostępna."""
+    hits = []
+    for quote in data.get("quotes") or []:
+        instrument_type = SEARCH_TYPES.get(quote.get("quoteType"))
+        if not instrument_type or not quote.get("symbol"):
+            continue
+        name = quote.get("longname") or quote.get("shortname") or quote["symbol"]
+        hits.append(SearchHit(quote["symbol"], name.strip(), instrument_type, quote.get("exchDisp") or ""))
+    return hits

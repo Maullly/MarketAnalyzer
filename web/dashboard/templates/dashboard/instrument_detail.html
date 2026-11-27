@@ -1,14 +1,14 @@
 {% extends "dashboard/base.html" %}
 {% load market_format %}
 
-{% block title %}{{ instrument.symbol }} - MarketAnalyzer{% endblock %}
+{% block title %}{{ instrument.label }} - MarketAnalyzer{% endblock %}
 
 {% block content %}
 <div class="toolbar">
     <div>
-        <h1>{{ instrument.symbol }} <span class="muted">{{ instrument.name }}</span></h1>
+        <h1>{{ instrument.label }} <span class="muted">{{ instrument.symbol }}</span></h1>
         <p class="subtitle">
-            {{ instrument.get_instrument_type_display|capfirst }}{% if instrument.exchange %} · {{ instrument.exchange }}{% endif %}
+            {{ instrument.name }} · {{ instrument.get_instrument_type_display }}{% if instrument.exchange %} · {{ instrument.exchange }}{% endif %}
             · waluta {{ instrument.currency }} · ostatnie {{ days }} dni{% if hourly %}, świece godzinowe{% endif %}{% if not instrument.is_active %} · ukryty{% endif %}
         </p>
     </div>
@@ -78,7 +78,7 @@
                         <option value="none"{% if not benchmark %} selected{% endif %}>– brak –</option>
                         {% for candidate in benchmarks %}
                             <option value="{{ candidate.pk }}"{% if benchmark and candidate.pk == benchmark.pk %} selected{% endif %}>
-                                {{ candidate.symbol }} ({{ candidate.get_instrument_type_display }}) {{ candidate.name|truncatechars:30 }}
+                                {{ candidate.label }} ({{ candidate.symbol }}, {{ candidate.get_instrument_type_display }})
                             </option>
                         {% endfor %}
                     </select>
@@ -89,18 +89,18 @@
         {% if comparison %}
             <p class="subtitle" style="margin: 0 0 12px">
                 Wspólne {% if hourly %}godziny{% else %}dni{% endif %} notowań {{ comparison.first_date|date:"Y-m-d" }} – {{ comparison.last_date|date:"Y-m-d" }} ({{ comparison.days }}).
-                Beta powyżej 1 oznacza, że instrument zwykle porusza się mocniej niż {{ benchmark.symbol }}, poniżej 1 - słabiej.
+                Beta powyżej 1 oznacza, że instrument zwykle porusza się mocniej niż {{ benchmark.label }}, poniżej 1 - słabiej.
             </p>
             <div class="stats" aria-label="Wyniki porównania">
-                <div class="stat"><div class="label">Zmiana {{ instrument.symbol }}</div><div class="value">{{ comparison.return_pct|signed_pct }}</div></div>
-                <div class="stat"><div class="label">Zmiana {{ benchmark.symbol }}</div><div class="value">{{ comparison.benchmark_return_pct|signed_pct }}</div></div>
+                <div class="stat"><div class="label">Zmiana {{ instrument.label }}</div><div class="value">{{ comparison.return_pct|signed_pct }}</div></div>
+                <div class="stat"><div class="label">Zmiana {{ benchmark.label }}</div><div class="value">{{ comparison.benchmark_return_pct|signed_pct }}</div></div>
                 <div class="stat"><div class="label">Różnica</div><div class="value">{{ comparison.excess_pct|signed_pp }}</div></div>
                 <div class="stat"><div class="label">Beta</div><div class="value">{% if comparison.beta is not None %}{{ comparison.beta|floatformat:2 }}{% else %}–{% endif %}</div></div>
                 <div class="stat"><div class="label">Korelacja {% if hourly %}godzinowych{% else %}dziennych{% endif %} zwrotów</div><div class="value">{% if comparison.correlation is not None %}{{ comparison.correlation|floatformat:2 }}{% else %}–{% endif %}</div></div>
             </div>
             {{ benchmark_chart|safe }}
         {% elif benchmark %}
-            <p class="empty">{{ benchmark.symbol }} nie ma wspólnych notowań z {{ instrument.symbol }} w tym okresie. Pobierz dane albo wybierz inny punkt odniesienia.</p>
+            <p class="empty">{{ benchmark.label }} nie ma wspólnych notowań z {{ instrument.label }} w tym okresie. Pobierz dane albo wybierz inny punkt odniesienia.</p>
         {% else %}
             <p class="empty">
                 Wybierz instrument do porównania. Indeksy dodasz na stronie

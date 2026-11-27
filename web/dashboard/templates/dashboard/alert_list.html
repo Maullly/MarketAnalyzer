@@ -44,7 +44,7 @@
                 <tbody>
                 {% for alert in alerts %}
                     <tr>
-                        <td><a href="{% url 'dashboard:instrument_detail' alert.instrument.pk %}">{{ alert.instrument.symbol }}</a></td>
+                        <td><a href="{% url 'dashboard:instrument_detail' alert.instrument.pk %}">{{ alert.instrument.label }}</a> <span class="muted">{{ alert.instrument.symbol }}</span></td>
                         <td class="text">{{ alert.describe }}</td>
                         <td>{% if alert.is_price %}{{ alert.current|price }}{% else %}{{ alert.current|signed_pct }}{% endif %}</td>
                         <td class="text">

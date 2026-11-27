@@ -53,7 +53,8 @@
                     {% with h=row.holding %}
                     <tr>
                         <td>
-                            {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}<a href="{% url 'dashboard:instrument_detail' h.instrument.pk %}">{{ h.instrument.symbol }}</a>
+                            {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}<a href="{% url 'dashboard:instrument_detail' h.instrument.pk %}">{{ h.instrument.label }}</a>
+                            <span class="muted">{{ h.instrument.symbol }}</span>
                         </td>
                         <td>{{ h.quantity|quantity }}</td>
                         <td>{{ h.avg_price|price }}</td>
@@ -109,7 +110,7 @@
                 {% for position in positions %}
                     <tr>
                         <td>{{ position.bought_on|date:"Y-m-d" }}</td>
-                        <td class="text">{{ position.instrument.symbol }}</td>
+                        <td class="text">{{ position.instrument.label }} <span class="muted">{{ position.instrument.symbol }}</span></td>
                         <td>{{ position.quantity|quantity }}</td>
                         <td>{{ position.price|price }}</td>
                         <td>{{ position.cost|amount }}</td>

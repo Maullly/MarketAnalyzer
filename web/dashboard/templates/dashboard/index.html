@@ -7,7 +7,7 @@
         <h1>Przegląd rynku</h1>
         <p class="subtitle">Dzienne notowania z ostatnich {{ days }} dni.</p>
     </div>
-    {% if choices %}
+    {% if shown or hidden_from_view %}
         <form method="post" action="{% url 'dashboard:fetch_quotes' %}" data-busy="Pobieranie…">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
@@ -20,23 +20,82 @@
 
 {% include "dashboard/_period_filter.html" %}
 
-{% if choices %}
-    <form method="get" class="chips" id="selection" aria-label="Wybór instrumentów">
-        <input type="hidden" name="select" value="1">
-        <input type="hidden" name="days" value="{{ days }}">
-        {% for choice in choices %}
-            <label class="chip">
-                <input type="checkbox" name="instrument" value="{{ choice.instrument.pk }}"{% if choice.checked %} checked{% endif %}>
-                {% if choice.color %}<span class="swatch" style="background: {{ choice.color }}"></span>{% endif %}
-                {{ choice.instrument.symbol }}
-            </label>
+{% if shown or hidden_from_view %}
+    <div class="chips" aria-label="Instrumenty na przeglądzie">
+        {% for item in shown %}
+            <span class="chip">
+                {% if item.color %}<span class="swatch" style="background: {{ item.color }}"></span>{% endif %}
+                {{ item.instrument.label }}
+                <button type="button" class="chip-remove" aria-label="Usuń {{ item.instrument.label }}"
+                        data-label="{{ item.instrument.label }}" data-symbol="{{ item.instrument.symbol }}"
+                        data-hide-url="{% url 'dashboard:overview_visibility' item.instrument.pk %}"
+                        data-delete-url="{% url 'dashboard:instrument_delete' item.instrument.pk %}"
+                        data-quotes="{{ item.quotes_count }}" data-positions="{{ item.positions_count }}"
+                        data-alerts="{{ item.alerts_count }}">×</button>
+            </span>
         {% endfor %}
-        <noscript><button type="submit" class="button small secondary">Pokaż</button></noscript>
-    </form>
+        {% if hidden_from_view %}
+            <form method="post" class="inline" id="show-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="show">
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <select class="chip-add" aria-label="Dodaj do widoku">
+                    <option value="">+ Dodaj do widoku</option>
+                    {% for instrument in hidden_from_view %}
+                        <option value="{% url 'dashboard:overview_visibility' instrument.pk %}">{{ instrument.label }} ({{ instrument.symbol }})</option>
+                    {% endfor %}
+                </select>
+            </form>
+        {% endif %}
+    </div>
+
+    <dialog id="remove-dialog" class="dialog">
+        <h2>Usunąć <span data-field="label"></span>?</h2>
+        <p class="subtitle">Usunięcie z widoku tylko chowa instrument na przeglądzie. Notowania dalej się pobierają, a instrument przywrócisz listą „Dodaj do widoku”.</p>
+        <p class="subtitle">Usunięcie całkowite kasuje <span data-field="symbol"></span> razem z notowaniami (<span data-field="quotes"></span>)<span data-field="extra"></span>. Tej operacji nie można cofnąć.</p>
+        <div class="actions" style="justify-content: flex-start">
+            <form method="post" data-field="hide-form" class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="hide">
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button type="submit" class="button">Usuń z widoku</button>
+            </form>
+            <form method="post" data-field="delete-form" class="inline" data-busy="Usuwanie…">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button type="submit" class="button danger">Usuń całkowicie z danymi</button>
+            </form>
+            <button type="button" class="button secondary" data-field="cancel">Anuluj</button>
+        </div>
+    </dialog>
     <script>
-        document.querySelectorAll("#selection input[type=checkbox]").forEach(function (box) {
-            box.addEventListener("change", function () { box.form.submit(); });
-        });
+        (function () {
+            var dialog = document.getElementById("remove-dialog");
+            function field(name) { return dialog.querySelector('[data-field="' + name + '"]'); }
+            document.querySelectorAll(".chip-remove").forEach(function (button) {
+                button.addEventListener("click", function () {
+                    var d = button.dataset, extra = [];
+                    if (d.positions !== "0") { extra.push("pozycjami portfela (" + d.positions + ")"); }
+                    if (d.alerts !== "0") { extra.push("alertami (" + d.alerts + ")"); }
+                    field("label").textContent = d.label;
+                    field("symbol").textContent = d.symbol;
+                    field("quotes").textContent = d.quotes;
+                    field("extra").textContent = extra.length ? ", " + extra.join(" i ") : "";
+                    field("hide-form").action = d.hideUrl;
+                    field("delete-form").action = d.deleteUrl;
+                    dialog.showModal();
+                });
+            });
+            field("cancel").addEventListener("click", function () { dialog.close(); });
+            var add = document.querySelector(".chip-add");
+            if (add) {
+                add.addEventListener("change", function () {
+                    if (!add.value) { return; }
+                    add.form.action = add.value;
+                    add.form.submit();
+                });
+            }
+        })();
     </script>
 {% endif %}
 
@@ -69,8 +128,8 @@
                     <tr>
                         <td>
                             {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}
-                            <a href="{% url 'dashboard:instrument_detail' row.instrument.pk %}?days={{ days }}">{{ row.instrument.symbol }}</a>
-                            <span class="muted">{{ row.instrument.name|truncatechars:18 }}</span>
+                            <a href="{% url 'dashboard:instrument_detail' row.instrument.pk %}?days={{ days }}">{{ row.name }}</a>
+                            <span class="muted">{{ row.instrument.symbol }} · {{ row.instrument.name|truncatechars:40 }}</span>
                         </td>
                         <td>{{ row.summary.last_close|price }} {{ row.instrument.currency }}</td>
                         <td>{{ row.summary.change_1d_pct|signed_pct }}</td>
@@ -102,9 +161,13 @@
             </section>
         {% endif %}
     </div>
-{% elif choices %}
+{% elif shown %}
     <section class="card empty">
         <p>Wybrane instrumenty nie mają notowań w tym okresie. Użyj przycisku „Pobierz najnowsze dane”.</p>
+    </section>
+{% elif hidden_from_view %}
+    <section class="card empty">
+        <p>Wszystkie instrumenty usunięto z widoku. Przywróć je listą „Dodaj do widoku” powyżej.</p>
     </section>
 {% else %}
     <section class="card empty">

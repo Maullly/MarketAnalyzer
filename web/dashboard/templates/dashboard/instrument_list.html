@@ -12,14 +12,18 @@
     <h2>Dodaj instrument</h2>
     <form method="post" action="{% url 'dashboard:instrument_add' %}" class="add-form" data-busy="Dodawanie i pobieranie historii…">
         {% csrf_token %}
-        <label>{{ form.symbol.label }} {{ form.symbol }}</label>
+        <label class="suggest">Nazwa albo symbol {{ form.symbol }}
+            <ul class="suggestions" id="suggestions" role="listbox" hidden></ul>
+        </label>
         <label>{{ form.instrument_type.label }} {{ form.instrument_type }}</label>
+        {{ form.display_name }}
         <button type="submit" class="button">Dodaj i pobierz dane</button>
     </form>
+    <p class="subtitle" id="suggest-choice" style="margin: 8px 0 0" hidden></p>
     <p class="subtitle" style="margin: 12px 0 0">
-        Akcje w zapisie Yahoo Finance: <code>AAPL</code>, <code>MSFT</code>, spółki z GPW z końcówką <code>.WA</code> (<code>CDR.WA</code>, <code>PKO.WA</code>).
-        Kryptowaluty jako pary Binance: <code>BTCUSDT</code>, <code>ETHUSDT</code>, <code>SOLUSDT</code>.
-        Nazwa, waluta i giełda pobierają się z API, a historia notowań obejmuje ostatni rok.
+        Wpisz nazwę spółki, indeksu albo kryptowaluty (np. <code>orlen</code>, <code>apple</code>, <code>bitcoin</code>) i wybierz z listy -
+        symbol i typ uzupełnią się same. Spółki z GPW mają symbol z końcówką <code>.WA</code> i giełdę WSE, kryptowaluty to pary Binance z USDT.
+        Waluta pobiera się z API, a historia notowań obejmuje ostatni rok.
     </p>
 </section>
 
@@ -48,8 +52,17 @@
                     <tr{% if not instrument.is_active %} class="inactive"{% endif %}>
                         <td>
                             {% if instrument.color %}<span class="swatch" style="background: {{ instrument.color }}"></span>{% endif %}
-                            <a href="{% url 'dashboard:instrument_detail' instrument.pk %}">{{ instrument.symbol }}</a>
-                            <span class="muted">{{ instrument.name|truncatechars:32 }}</span>
+                            <a href="{% url 'dashboard:instrument_detail' instrument.pk %}">{{ instrument.label }}</a>
+                            <span class="muted">{{ instrument.symbol }} · {{ instrument.name|truncatechars:40 }}</span>
+                            <details class="rename">
+                                <summary>Zmień nazwę</summary>
+                                <form method="post" action="{% url 'dashboard:instrument_rename' instrument.pk %}" class="add-form">
+                                    {% csrf_token %}
+                                    <input type="text" name="display_name" value="{{ instrument.display_name }}" maxlength="60"
+                                           placeholder="{{ instrument.symbol }}" aria-label="Krótka nazwa {{ instrument.symbol }}">
+                                    <button type="submit" class="button small secondary">Zapisz</button>
+                                </form>
+                            </details>
                         </td>
                         <td class="text">{{ instrument.get_instrument_type_display }}</td>
                         <td class="text">{{ instrument.exchange|default:"–" }}</td>
@@ -67,7 +80,7 @@
                                     <button type="submit" class="button small secondary">{% if instrument.is_active %}Ukryj{% else %}Przywróć{% endif %}</button>
                                 </form>
                                 <form method="post" action="{% url 'dashboard:instrument_delete' instrument.pk %}" class="inline"
-                                      data-busy="Usuwanie…" data-confirm="Usunąć {{ instrument.symbol }} razem z notowaniami (dzienne: {{ instrument.count }}, godzinowe: {{ instrument.hourly_count }}){% if instrument.positions_count %}, pozycjami portfela ({{ instrument.positions_count }}){% endif %}{% if instrument.alerts_count %} i alertami ({{ instrument.alerts_count }}){% endif %}? Tej operacji nie można cofnąć. Żeby zachować dane, użyj „Ukryj”.">
+                                      data-busy="Usuwanie…" data-confirm="Usunąć {{ instrument.label }} ({{ instrument.symbol }}) razem z notowaniami (dzienne: {{ instrument.count }}, godzinowe: {{ instrument.hourly_count }}){% if instrument.positions_count %}, pozycjami portfela ({{ instrument.positions_count }}){% endif %}{% if instrument.alerts_count %} i alertami ({{ instrument.alerts_count }}){% endif %}? Tej operacji nie można cofnąć. Żeby zachować dane, użyj „Ukryj”.">
                                     {% csrf_token %}
                                     <button type="submit" class="button small danger">Usuń</button>
                                 </form>
@@ -120,4 +133,84 @@
         <p class="empty">Nie było jeszcze żadnego pobrania zapisanego w historii.</p>
     {% endif %}
 </section>
+
+<script>
+    // Podpowiedzi z wyszukiwarki collectora: zapytanie po krótkiej przerwie w pisaniu, wybór uzupełnia symbol i typ.
+    (function () {
+        var input = document.getElementById("id_symbol"), list = document.getElementById("suggestions");
+        var type = document.getElementById("id_instrument_type"), display = document.getElementById("id_display_name");
+        var choice = document.getElementById("suggest-choice");
+        var url = "{% url 'dashboard:instrument_search' %}", timer = null, results = [], active = -1, seq = 0;
+
+        function show(items) {
+            list.innerHTML = "";
+            items.forEach(function (item) { list.appendChild(item); });
+            list.hidden = items.length === 0;
+        }
+        function info(text) {
+            var li = document.createElement("li");
+            li.className = "info";
+            li.textContent = text;
+            show([li]);
+        }
+        function render() {
+            if (!results.length) { info("Brak wyników - sprawdź pisownię albo wpisz symbol."); return; }
+            show(results.map(function (r, i) {
+                var li = document.createElement("li"), name = document.createElement("span"), meta = document.createElement("span");
+                li.setAttribute("role", "option");
+                li.setAttribute("aria-selected", i === active ? "true" : "false");
+                name.className = "name";
+                name.textContent = r.display_name + (r.added ? " (już dodany)" : "");
+                meta.className = "meta";
+                meta.textContent = r.symbol + " · " + r.name + " · " + r.exchange;
+                li.append(name, meta);
+                li.addEventListener("mousedown", function (event) { event.preventDefault(); pick(r); });
+                return li;
+            }));
+        }
+        function pick(r) {
+            input.value = r.symbol;
+            type.value = r.instrument_type;
+            display.value = r.display_name;
+            choice.textContent = "Wybrano: " + r.display_name + " (" + r.symbol + ", " + r.exchange + ").";
+            choice.hidden = false;
+            list.hidden = true;
+        }
+        input.addEventListener("input", function () {
+            display.value = "";
+            choice.hidden = true;
+            clearTimeout(timer);
+            var query = input.value.trim();
+            if (query.length < 2) { list.hidden = true; return; }
+            timer = setTimeout(function () {
+                var mine = ++seq;
+                info("Szukam…");
+                fetch(url + "?q=" + encodeURIComponent(query))
+                    .then(function (response) { return response.json(); })
+                    .then(function (data) {
+                        if (mine !== seq) { return; }
+                        if (data.error) { info(data.error); return; }
+                        results = data.results;
+                        active = -1;
+                        render();
+                    })
+                    .catch(function () { if (mine === seq) { info("Wyszukiwarka jest niedostępna."); } });
+            }, 350);
+        });
+        input.addEventListener("keydown", function (event) {
+            if (list.hidden || !results.length) { return; }
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                active = (active + (event.key === "ArrowDown" ? 1 : results.length - 1)) % results.length;
+                render();
+            } else if (event.key === "Enter" && active >= 0) {
+                event.preventDefault();
+                pick(results[active]);
+            } else if (event.key === "Escape") {
+                list.hidden = true;
+            }
+        });
+        input.addEventListener("blur", function () { list.hidden = true; });
+    })();
+</script>
 {% endblock %}

@@ -62,6 +62,34 @@
             border-radius: 999px; background: var(--surface); font-size: 14px; cursor: pointer; user-select: none;
         }
         .chip input { margin: 0; accent-color: var(--accent); }
+        .chip-remove {
+            border: 0; background: none; padding: 0 2px; margin-left: 2px; font-size: 16px; line-height: 1;
+            color: var(--text-secondary); cursor: pointer;
+        }
+        .chip-remove:hover { color: var(--delta-down); }
+        .chip-add {
+            font: inherit; font-size: 14px; padding: 5px 10px; border: 1px dashed #c2c2c2; border-radius: 999px;
+            background: var(--surface); color: var(--text-secondary); cursor: pointer;
+        }
+        .dialog {
+            border: 1px solid var(--border); border-radius: 8px; padding: 20px; max-width: 480px;
+            background: var(--surface); color: var(--text-primary);
+        }
+        .dialog::backdrop { background: rgba(0, 0, 0, 0.3); }
+        .suggest { position: relative; }
+        .rename { font-size: 13px; margin-top: 2px; }
+        .rename summary { color: var(--text-secondary); cursor: pointer; }
+        .rename input { min-width: 160px; }
+        .suggestions {
+            position: absolute; top: 100%; left: 0; z-index: 10; min-width: 360px; margin: 4px 0 0; padding: 4px 0;
+            list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); max-height: 320px; overflow-y: auto;
+        }
+        .suggestions li { padding: 6px 12px; cursor: pointer; display: grid; gap: 1px; }
+        .suggestions li[aria-selected="true"], .suggestions li:hover { background: var(--page); }
+        .suggestions li.info { cursor: default; color: var(--text-secondary); }
+        .suggestions .name { color: var(--text-primary); font-weight: 600; }
+        .suggestions .meta { color: var(--text-secondary); font-size: 12px; }
         .chip .swatch { margin-right: 0; }
         .add-form { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
         .add-form label { display: grid; gap: 4px; font-size: 13px; color: var(--text-secondary); }

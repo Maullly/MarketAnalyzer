@@ -66,6 +66,16 @@ class InstrumentInfo:
     exchange: str
 
 
+@dataclass(frozen=True)
+class SearchHit:
+    """Wynik wyszukiwania instrumentu: symbol dostawcy, nazwa, typ instrumentu (`stock`, `index`, `crypto`) i giełda."""
+
+    symbol: str
+    name: str
+    instrument_type: str
+    exchange: str
+
+
 class Provider(Protocol):
     """Kontrakt dostawcy danych: opis instrumentu oraz jego notowania dzienne i godzinowe od wskazanej chwili."""
 

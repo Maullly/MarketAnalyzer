@@ -8,6 +8,7 @@ from decimal import Decimal
 from django.db.models import Max
 from django.utils import timezone
 from market.models import Alert, Instrument, IntradayQuote, Quote, format_number
+from market.naming import short_name
 
 from .providers import PROVIDERS, Provider, ProviderError
 
@@ -42,18 +43,31 @@ def provider_for(instrument_type: str) -> Provider:
         raise ValueError(f"Brak dostawcy danych dla typu {instrument_type!r}") from None
 
 
-def add_instrument(symbol: str, instrument_type: str, name: str | None = None) -> Instrument:
-    """Tworzy instrument na podstawie opisu od dostawcy; rzuca `ValueError`, gdy już istnieje."""
+def add_instrument(
+    symbol: str, instrument_type: str, name: str | None = None, display_name: str | None = None
+) -> Instrument:
+    """Tworzy instrument na podstawie opisu od dostawcy; rzuca `ValueError`, gdy już istnieje.
+
+    Bez podanej krótkiej nazwy wylicza ją: dla pary Binance to waluta bazowa, dla reszty nazwa bez formy prawnej.
+    """
     info = provider_for(instrument_type).describe(symbol)
     if Instrument.objects.filter(symbol=info.symbol, instrument_type=instrument_type).exists():
         raise ValueError(f"Instrument {info.symbol} ({instrument_type}) już istnieje")
     return Instrument.objects.create(
         symbol=info.symbol,
         name=name or info.name,
+        display_name=(display_name or default_display_name(name or info.name, instrument_type))[:60],
         instrument_type=instrument_type,
         currency=info.currency,
         exchange=info.exchange,
     )
+
+
+def default_display_name(name: str, instrument_type: str) -> str:
+    """Zwraca krótką nazwę instrumentu wyliczoną z pełnej nazwy od dostawcy."""
+    if instrument_type == "crypto":
+        return name.split("/")[0]
+    return short_name(name)
 
 
 def resolve_start(instrument: Instrument, days: int | None) -> date:

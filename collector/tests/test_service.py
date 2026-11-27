@@ -106,3 +106,12 @@ class AddInstrumentTests(TestCase):
             with self.assertRaises(ValueError):
                 service.add_instrument("fakeusdt", "crypto")
         self.assertEqual((instrument.symbol, instrument.currency), ("FAKEUSDT", "USDT"))
+        self.assertEqual(instrument.display_name, "Fake Coin")
+
+    def test_display_name_is_derived_or_taken_from_argument(self):
+        """Krótka nazwa: para Binance - waluta bazowa, spółka - nazwa bez formy prawnej, albo podana wprost."""
+        self.assertEqual(service.default_display_name("BTC/USDT", "crypto"), "BTC")
+        self.assertEqual(service.default_display_name("Apple Inc.", "stock"), "Apple")
+        with mock.patch.object(service, "provider_for", return_value=FakeProvider([])):
+            instrument = service.add_instrument("other", "crypto", display_name="Inna")
+        self.assertEqual(instrument.display_name, "Inna")
