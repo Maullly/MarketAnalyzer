@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Alert, FetchRun, Instrument, IntradayQuote, Quote
+from .models import Alert, FetchRun, Instrument, IntradayQuote, Position, Quote
 
 
 @admin.register(Instrument)
@@ -51,3 +51,11 @@ class AlertAdmin(admin.ModelAdmin):
     list_filter = ["condition"]
     list_select_related = ["instrument"]
     autocomplete_fields = ["instrument"]
+
+
+@admin.register(Position)
+class PositionAdmin(admin.ModelAdmin):
+    list_display = ["instrument", "quantity", "price", "bought_on"]
+    list_select_related = ["instrument"]
+    autocomplete_fields = ["instrument"]
+    date_hierarchy = "bought_on"

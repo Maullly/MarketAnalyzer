@@ -24,7 +24,7 @@ MarketAnalyzer/
 ├── web/                  # projekt Django
 │   ├── manage.py
 │   ├── marketanalyzer/   # konfiguracja projektu (settings, urls, wsgi/asgi)
-│   ├── market/           # modele danych: Instrument, Quote, IntradayQuote, Alert (wspólne z collectorem)
+│   ├── market/           # modele: Instrument, Quote, IntradayQuote, Alert, Position (wspólne z collectorem)
 │   └── dashboard/        # aplikacja: analiza i wizualizacja
 ├── requirements.txt
 ├── .env.example          # wzór konfiguracji lokalnej
@@ -53,6 +53,7 @@ Etap 1 - szkielet projektu:
 - [x] analiza danych (Pandas) i wykresy (Plotly) w aplikacji `dashboard`
 - [x] notowania godzinowe (`IntradayQuote`, świece 1h) obok dziennych, z przełącznikiem interwału na stronie instrumentu
 - [x] alerty cenowe sprawdzane przez collector po każdym pobraniu notowań
+- [x] portfel inwestycyjny: zakupy, bieżąca wartość i wynik, historia wartości osobno dla każdej waluty
 
 ## Dashboard
 
@@ -61,6 +62,7 @@ Etap 1 - szkielet projektu:
 | `/` przegląd | wybór instrumentów, tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
 | `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, porównanie z indeksem, wykresy RSI i MACD, wolumen, pobranie danych tego instrumentu; świece dzienne albo godzinowe |
 | `/instruments/` | dodawanie instrumentów (z automatycznym pobraniem roku historii), ukrywanie i usuwanie |
+| `/portfolio/` | portfel: dodawanie zakupów, dla każdej waluty podsumowanie (koszt, wartość, wynik), pozycje z udziałem, wykres i eksport CSV wartości w czasie |
 | `/alerts/` | alerty cenowe: dodawanie, lista z bieżącą wartością warunku, ponowne uzbrajanie i usuwanie |
 
 - Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
@@ -81,6 +83,11 @@ Etap 1 - szkielet projektu:
   dzienna) albo „wzrost / spadek dzienny o co najmniej X%” (dwa ostatnie zamknięcia dzienne). Alert wyzwala się
   jednorazowo; liczba wyzwolonych alertów widnieje w nawigacji obok „Alerty”. Strona instrumentu ma przycisk
   „Dodaj alert” z wybranym już instrumentem.
+- Portfel: zakup to instrument, ilość, cena za sztukę w walucie notowań i data. Zakupy jednego instrumentu
+  sumują się w pozycję ze średnią ceną zakupu. Aplikacja nie pobiera kursów walut, więc USD, PLN i USDT mają
+  osobne podsumowania i wykresy. Bieżąca wartość liczona jest z ostatniego zamknięcia (najnowsza świeca
+  godzinowa, a bez niej dzienna), a historia wartości z zamknięć dziennych - w dniu bez sesji obowiązuje ostatnie
+  zamknięcie, a przed pierwszym notowaniem instrumentu pozycja wyceniana jest po cenie zakupu.
 - Aplikacja nie ma logowania - przeznaczona jest do uruchamiania lokalnie.
 
 Statystyki (`web/dashboard/analysis.py`):

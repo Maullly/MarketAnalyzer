@@ -1,4 +1,4 @@
-"""Analiza notowań w Pandas: wskaźniki techniczne, statystyki okresu, porównanie i korelacja instrumentów."""
+"""Analiza notowań w Pandas: wskaźniki, statystyki okresu, porównanie i korelacja instrumentów oraz portfel."""
 
 import math
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 from django.utils import timezone
-from market.models import Instrument, IntradayQuote, Quote
+from market.models import Instrument, IntradayQuote, Position, Quote
 
 SMA_WINDOWS = (20, 50)
 RSI_PERIOD = 14
@@ -226,3 +226,119 @@ def default_benchmark(instrument: Instrument, candidates: list[Instrument]) -> I
             (c for c in others if c.instrument_type == Instrument.Type.INDEX and c.currency == instrument.currency), None
         )
     return None
+
+
+@dataclass(frozen=True)
+class Holding:
+    """Pozycje jednego instrumentu zsumowane: ilość, koszt zakupu i ostatnia cena; kwoty w walucie notowań."""
+
+    instrument: Instrument
+    quantity: float
+    cost: float
+    # Ostatnia cena zamknięcia i jej chwila; None, gdy instrument nie ma jeszcze notowań.
+    price: float | None
+    price_at: date | datetime | None
+
+    @property
+    def avg_price(self) -> float:
+        return self.cost / self.quantity
+
+    @property
+    def value(self) -> float:
+        """Bieżąca wartość; bez notowań wycena po koszcie zakupu."""
+        return self.quantity * self.price if self.price is not None else self.cost
+
+    @property
+    def pnl(self) -> float:
+        return self.value - self.cost
+
+    @property
+    def pnl_pct(self) -> float:
+        return self.pnl / self.cost * 100
+
+
+@dataclass(frozen=True)
+class CurrencyPortfolio:
+    """Część portfela w jednej walucie: zsumowane pozycje, koszt, wartość i dzienna historia wartości."""
+
+    currency: str
+    holdings: list[Holding]
+    history: pd.DataFrame
+
+    @property
+    def cost(self) -> float:
+        return sum(h.cost for h in self.holdings)
+
+    @property
+    def value(self) -> float:
+        return sum(h.value for h in self.holdings)
+
+    @property
+    def pnl(self) -> float:
+        return self.value - self.cost
+
+    @property
+    def pnl_pct(self) -> float:
+        return self.pnl / self.cost * 100
+
+    def share_pct(self, holding: Holding) -> float:
+        """Udział pozycji w wartości tej części portfela w procentach."""
+        return holding.value / self.value * 100 if self.value else 0.0
+
+
+def portfolio(positions: list[Position]) -> list[CurrencyPortfolio]:
+    """Grupuje pozycje według waluty notowań (bez przeliczania walut), waluty w kolejności alfabetycznej."""
+    by_currency: dict[str, list[Position]] = {}
+    for position in positions:
+        by_currency.setdefault(position.instrument.currency, []).append(position)
+    return [
+        CurrencyPortfolio(currency, _holdings(group), portfolio_history(group))
+        for currency, group in sorted(by_currency.items())
+    ]
+
+
+def _holdings(positions: list[Position]) -> list[Holding]:
+    by_instrument: dict[int, list[Position]] = {}
+    for position in positions:
+        by_instrument.setdefault(position.instrument_id, []).append(position)
+    result = []
+    for group in by_instrument.values():
+        instrument = group[0].instrument
+        latest = instrument.latest_close()
+        result.append(Holding(
+            instrument=instrument,
+            quantity=float(sum(p.quantity for p in group)),
+            cost=float(sum(p.cost for p in group)),
+            price=float(latest.value) if latest else None,
+            price_at=latest.at if latest else None,
+        ))
+    return sorted(result, key=lambda h: -h.value)
+
+
+def portfolio_history(positions: list[Position]) -> pd.DataFrame:
+    """Zwraca dzienną wartość i koszt pozycji od pierwszego zakupu; indeks to dni notowań dowolnej z nich."""
+    start = min(p.bought_on for p in positions)
+    # Zapas przed pierwszym zakupem, żeby zakup w dzień bez sesji miał cenę z poprzedniego notowania.
+    rows = Quote.objects.filter(
+        instrument__in={p.instrument_id for p in positions}, trade_date__gte=start - timedelta(days=14)
+    ).values_list("instrument_id", "trade_date", "close")
+    quotes = pd.DataFrame.from_records(rows, columns=["instrument", "trade_date", "close"])
+    closes = (
+        quotes.assign(trade_date=pd.to_datetime(quotes["trade_date"]), close=quotes["close"].astype(float))
+        .pivot(index="trade_date", columns="instrument", values="close")
+        if not quotes.empty else pd.DataFrame()
+    )
+    days = closes.index.union(pd.to_datetime([p.bought_on for p in positions])).sort_values()
+    closes = closes.reindex(days).ffill()
+    days = days[days >= pd.Timestamp(start)]
+
+    value = pd.Series(0.0, index=days)
+    cost = pd.Series(0.0, index=days)
+    for p in positions:
+        held = days >= pd.Timestamp(p.bought_on)
+        price = closes.get(p.instrument_id, pd.Series(float("nan"), index=days)).reindex(days)
+        # Przed pierwszym notowaniem instrumentu pozycja wyceniana jest po cenie zakupu.
+        price = price.fillna(float(p.price))
+        value += (price * float(p.quantity)).where(held, 0.0)
+        cost += pd.Series(float(p.cost), index=days).where(held, 0.0)
+    return pd.DataFrame({"value": value, "cost": cost})

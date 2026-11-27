@@ -1,0 +1,131 @@
+{% extends "dashboard/base.html" %}
+{% load market_format %}
+
+{% block title %}Portfel - MarketAnalyzer{% endblock %}
+
+{% block content %}
+<h1>Portfel</h1>
+<p class="subtitle">
+    Zakupy instrumentów wycenione po ostatniej cenie zamknięcia. Kwoty są w walucie notowań, a każda waluta ma osobne
+    podsumowanie, bo aplikacja nie pobiera kursów walut.
+</p>
+
+<section class="card">
+    <h2>Dodaj zakup</h2>
+    <form method="post" action="{% url 'dashboard:position_add' %}" class="add-form">
+        {% csrf_token %}
+        <label>{{ form.instrument.label|capfirst }} {{ form.instrument }}</label>
+        <label>{{ form.quantity.label|capfirst }} {{ form.quantity }}</label>
+        <label>{{ form.price.label|capfirst }} (za sztukę) {{ form.price }}</label>
+        <label>{{ form.bought_on.label|capfirst }} {{ form.bought_on }}</label>
+        <button type="submit" class="button">Dodaj do portfela</button>
+    </form>
+</section>
+
+{% for item in parts %}
+    {% with part=item.part %}
+    <section class="card">
+        <h2>Część w {{ part.currency }}</h2>
+        <div class="stats" aria-label="Podsumowanie części w {{ part.currency }}">
+            <div class="stat"><div class="label">Koszt zakupu</div><div class="value">{{ part.cost|amount }} {{ part.currency }}</div></div>
+            <div class="stat"><div class="label">Wartość</div><div class="value">{{ part.value|amount }} {{ part.currency }}</div></div>
+            <div class="stat"><div class="label">Wynik</div><div class="value">{{ part.pnl|signed_amount:part.currency }}</div></div>
+            <div class="stat"><div class="label">Wynik w procentach</div><div class="value">{{ part.pnl_pct|signed_pct }}</div></div>
+        </div>
+
+        <div class="table-scroll" style="margin-top: 16px">
+            <table>
+                <thead>
+                <tr>
+                    <th>Instrument</th>
+                    <th>Ilość</th>
+                    <th>Średnia cena zakupu</th>
+                    <th>Ostatnia cena</th>
+                    <th>Koszt</th>
+                    <th>Wartość</th>
+                    <th>Wynik</th>
+                    <th>Wynik %</th>
+                    <th>Udział</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for row in item.holdings %}
+                    {% with h=row.holding %}
+                    <tr>
+                        <td>
+                            {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}<a href="{% url 'dashboard:instrument_detail' h.instrument.pk %}">{{ h.instrument.symbol }}</a>
+                        </td>
+                        <td>{{ h.quantity|quantity }}</td>
+                        <td>{{ h.avg_price|price }}</td>
+                        <td>
+                            {{ h.price|price }}
+                            {% if h.price_at %}<span class="muted">({{ h.price_at|quote_time }})</span>{% endif %}
+                        </td>
+                        <td>{{ h.cost|amount }}</td>
+                        <td>{{ h.value|amount }}</td>
+                        <td>{{ h.pnl|signed_amount }}</td>
+                        <td>{{ h.pnl_pct|signed_pct }}</td>
+                        <td>{{ row.share_pct|floatformat:1 }}%</td>
+                    </tr>
+                    {% endwith %}
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <h2 style="margin-top: 16px">Wartość w czasie</h2>
+        <p class="subtitle" style="margin: 0">
+            Dzienna wartość pozycji wyceniona po zamknięciu dnia; koszt zakupu rośnie skokowo w dniach zakupów.
+            Pobierz dane z wykresu:
+            <a href="{% url 'dashboard:export_portfolio' %}?currency={{ part.currency }}&amp;format=excel" download>CSV (Excel)</a>
+            · <a href="{% url 'dashboard:export_portfolio' %}?currency={{ part.currency }}&amp;format=standard" download>CSV (standardowy)</a>
+        </p>
+        {{ item.chart|safe }}
+    </section>
+    {% endwith %}
+{% empty %}
+    <section class="card empty">
+        <p>Portfel jest pusty. Dodaj pierwszy zakup formularzem powyżej.</p>
+    </section>
+{% endfor %}
+
+{% if positions %}
+    <section class="card">
+        <h2>Zakupy</h2>
+        <div class="table-scroll">
+            <table>
+                <thead>
+                <tr>
+                    <th>Data zakupu</th>
+                    <th class="text">Instrument</th>
+                    <th>Ilość</th>
+                    <th>Cena zakupu</th>
+                    <th>Koszt</th>
+                    <th class="text">Waluta</th>
+                    <th><span class="muted">Akcje</span></th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for position in positions %}
+                    <tr>
+                        <td>{{ position.bought_on|date:"Y-m-d" }}</td>
+                        <td class="text">{{ position.instrument.symbol }}</td>
+                        <td>{{ position.quantity|quantity }}</td>
+                        <td>{{ position.price|price }}</td>
+                        <td>{{ position.cost|amount }}</td>
+                        <td class="text">{{ position.instrument.currency }}</td>
+                        <td>
+                            <form method="post" action="{% url 'dashboard:position_delete' position.pk %}" class="inline"
+                                  data-busy="Usuwanie…" data-confirm="Usunąć zakup {{ position }} z portfela?">
+                                {% csrf_token %}
+                                <button type="submit" class="button small danger">Usuń</button>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endif %}
+{% endblock %}

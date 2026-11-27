@@ -10,11 +10,11 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
-from market.models import Alert, FetchRun, Instrument, IntradayQuote
+from market.models import Alert, FetchRun, Instrument, IntradayQuote, Position
 
 from . import analysis, charts, exports
 from .collector_runner import RunResult, run_collector
-from .forms import AddInstrumentForm, AlertForm
+from .forms import AddInstrumentForm, AlertForm, PositionForm
 
 PERIODS = [30, 90, 180, 365]
 DEFAULT_PERIOD = 180
@@ -366,3 +366,64 @@ def alert_delete(request, pk: int):
     alert.delete()
     messages.success(request, f"Usunięto alert {alert}.")
     return redirect("dashboard:alert_list")
+
+
+def _portfolio_parts() -> list[analysis.CurrencyPortfolio]:
+    return analysis.portfolio(list(Position.objects.select_related("instrument")))
+
+
+def portfolio(request):
+    """Zwraca portfel: dla każdej waluty sumy, zsumowane pozycje i wykres wartości, oraz listę zakupów."""
+    colors = _instrument_colors()
+    parts = []
+    for part in _portfolio_parts():
+        # Weekendy pomijamy, gdy w tej walucie nie ma kryptowalut notowanych codziennie.
+        skip_weekends = all(h.instrument.instrument_type != Instrument.Type.CRYPTO for h in part.holdings)
+        parts.append({
+            "part": part,
+            "holdings": [
+                {"holding": h, "share_pct": part.share_pct(h), "color": colors.get(h.instrument.pk)}
+                for h in part.holdings
+            ],
+            "chart": charts.portfolio_chart(part.history, part.currency, charts.TimeAxis.daily(skip_weekends)),
+        })
+    context = {
+        "parts": parts,
+        "positions": Position.objects.select_related("instrument").order_by("-bought_on", "-pk"),
+        "form": PositionForm(initial={"instrument": request.GET.get("instrument"), "bought_on": timezone.localdate()}),
+    }
+    if parts:
+        context["plotly_js_url"] = charts.PLOTLY_JS_URL
+    return render(request, "dashboard/portfolio.html", context)
+
+
+@require_POST
+def position_add(request):
+    """Dodaje zakup do portfela."""
+    form = PositionForm(request.POST)
+    if form.is_valid():
+        messages.success(request, f"Dodano do portfela: {form.save()}.")
+    else:
+        for errors in form.errors.values():
+            for error in errors:
+                messages.error(request, error)
+    return redirect("dashboard:portfolio")
+
+
+@require_POST
+def position_delete(request, pk: int):
+    """Usuwa zakup z portfela."""
+    position = get_object_or_404(Position, pk=pk)
+    position.delete()
+    messages.success(request, f"Usunięto z portfela: {position}.")
+    return redirect("dashboard:portfolio")
+
+
+def export_portfolio(request):
+    """Zwraca plik CSV z dzienną wartością i kosztem części portfela w walucie podanej parametrem `currency`."""
+    part = next((p for p in _portfolio_parts() if p.currency == request.GET.get("currency")), None)
+    if part is None:
+        raise Http404("Brak pozycji w tej walucie.")
+    filename = exports.export_filename("portfel", part.currency, timezone.localdate())
+    fmt = exports.csv_format(request.GET.get("format"))
+    return exports.csv_response(exports.portfolio_table(part.history), filename, fmt, index=True)

@@ -6,7 +6,7 @@ import pandas as pd
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from market.models import Alert, FetchRun, Instrument, IntradayQuote, Quote
+from market.models import Alert, FetchRun, Instrument, IntradayQuote, Position, Quote
 
 from . import analysis, charts
 from .collector_runner import RunResult, parse_log
@@ -628,3 +628,76 @@ class AlertViewTests(TestCase):
         self.assertContains(detail, f"/alerts/?instrument={self.instrument.pk}")
         form = self.client.get(reverse("dashboard:alert_list"), {"instrument": self.instrument.pk}).context["form"]
         self.assertEqual(str(form["instrument"].value()), str(self.instrument.pk))
+
+
+class PortfolioTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.aaa = Instrument.objects.create(symbol="AAA", name="AAA", instrument_type="stock", currency="USD")
+        cls.cdr = Instrument.objects.create(symbol="CDR.WA", name="CDR", instrument_type="stock", currency="PLN")
+        # Piątek 2026-11-20 i poniedziałek 2026-11-23: zakup w sobotę ma cenę z piątku.
+        for day, close in ((20, 100), (23, 110), (24, 120)):
+            Quote.objects.create(
+                instrument=cls.aaa, trade_date=datetime.date(2026, 11, day), open=Decimal(close),
+                high=Decimal(close), low=Decimal(close), close=Decimal(close), volume=Decimal(1), source="test",
+            )
+
+    def buy(self, instrument, quantity, price, day):
+        return Position.objects.create(
+            instrument=instrument, quantity=Decimal(quantity), price=Decimal(price),
+            bought_on=datetime.date(2026, 11, day),
+        )
+
+    def parts(self):
+        return analysis.portfolio(list(Position.objects.select_related("instrument")))
+
+    def test_history_values_positions_from_purchase_day(self):
+        """Wartość liczona jest od dnia zakupu z ostatnią ceną (także w dzień bez sesji), a koszt rośnie skokowo."""
+        self.buy(self.aaa, "2", "90", 20)
+        self.buy(self.aaa, "1", "105", 21)
+        history = self.parts()[0].history
+        self.assertEqual(
+            [d.strftime("%d") for d in history.index], ["20", "21", "23", "24"]
+        )
+        self.assertEqual(list(history["value"]), [200.0, 300.0, 330.0, 360.0])
+        self.assertEqual(list(history["cost"]), [180.0, 285.0, 285.0, 285.0])
+
+    def test_holdings_are_summed_per_instrument_and_split_by_currency(self):
+        """Zakupy instrumentu sumują się w jedną pozycję, a każda waluta ma osobną część z własnym wynikiem."""
+        self.buy(self.aaa, "2", "90", 20)
+        self.buy(self.aaa, "1", "105", 21)
+        self.buy(self.cdr, "10", "50", 24)
+        usd, pln = sorted(self.parts(), key=lambda part: part.currency, reverse=True)
+        (holding,) = usd.holdings
+        self.assertEqual((holding.quantity, holding.cost, holding.price), (3.0, 285.0, 120.0))
+        self.assertAlmostEqual(holding.avg_price, 95.0)
+        self.assertAlmostEqual(usd.pnl_pct, 75 / 285 * 100)
+        # Instrument bez notowań wyceniany jest po koszcie zakupu, także w historii.
+        self.assertEqual((pln.value, pln.pnl), (500.0, 0.0))
+        self.assertEqual(list(pln.history["value"]), [500.0])
+
+    def test_page_shows_parts_chart_and_purchases(self):
+        """Strona portfela pokazuje część w każdej walucie z wykresem oraz listę zakupów."""
+        self.buy(self.aaa, "0.5", "90", 20)
+        response = self.client.get(reverse("dashboard:portfolio"))
+        self.assertContains(response, "<h2>Część w USD</h2>", html=True)
+        self.assertContains(response, '"name":"Koszt zakupu"')
+        self.assertContains(response, "<td>0,5</td>", html=True)
+
+    def test_purchase_from_the_future_is_rejected(self):
+        """Zakup z datą z przyszłości albo z ilością zero jest odrzucany z komunikatem."""
+        response = self.client.post(reverse("dashboard:position_add"), {
+            "instrument": self.aaa.pk, "quantity": "0", "price": "10",
+            "bought_on": (timezone.localdate() + datetime.timedelta(days=1)).isoformat(),
+        }, follow=True)
+        self.assertContains(response, "Data zakupu nie może być z przyszłości.")
+        self.assertContains(response, "Ilość musi być większa od zera.")
+        self.assertFalse(Position.objects.exists())
+
+    def test_history_export(self):
+        """Eksport historii części portfela zawiera wartość, koszt i wynik; nieznana waluta daje 404."""
+        self.buy(self.aaa, "1", "100", 23)
+        url = reverse("dashboard:export_portfolio")
+        text = self.client.get(url, {"currency": "USD", "format": "standard"}).content.decode("utf-8")
+        self.assertEqual(text.splitlines()[:2], ["data,wartosc,koszt_zakupu,wynik", "2026-11-23,110.0,100.0,10.0"])
+        self.assertEqual(self.client.get(url, {"currency": "EUR"}).status_code, 404)

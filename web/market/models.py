@@ -1,4 +1,4 @@
-"""Modele danych rynkowych: instrumenty, notowania dzienne i godzinowe (OHLCV), historia pobrań i alerty."""
+"""Modele danych rynkowych: instrumenty, notowania (dzienne i godzinowe), historia pobrań, alerty i portfel."""
 
 import datetime
 from dataclasses import dataclass
@@ -277,3 +277,35 @@ class Alert(models.Model):
         self.triggered_at = None
         self.triggered_value = None
         self.save(update_fields=["triggered_at", "triggered_value"])
+
+
+class Position(models.Model):
+    """Pozycja w portfelu: zakup instrumentu w danej ilości, po cenie w walucie notowań, w danym dniu."""
+
+    instrument = models.ForeignKey(
+        Instrument, on_delete=models.CASCADE, related_name="positions", verbose_name="instrument"
+    )
+    quantity = models.DecimalField("ilość", max_digits=28, decimal_places=8)
+    price = models.DecimalField(
+        "cena zakupu", max_digits=20, decimal_places=8, help_text="Za sztukę, w walucie notowań."
+    )
+    bought_on = models.DateField("data zakupu")
+    created_at = models.DateTimeField("utworzono", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "pozycja"
+        verbose_name_plural = "portfel"
+        ordering = ["bought_on", "pk"]
+        constraints = [
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="position_quantity_positive"),
+            models.CheckConstraint(condition=Q(price__gt=0), name="position_price_positive"),
+        ]
+
+    def __str__(self) -> str:
+        price = f"{format_number(self.price)} {self.instrument.currency}"
+        return f"{format_number(self.quantity)} × {self.instrument.symbol} po {price}"
+
+    @property
+    def cost(self) -> Decimal:
+        """Koszt zakupu pozycji w walucie notowań."""
+        return self.quantity * self.price

@@ -95,3 +95,12 @@ def csv_response(table: pd.DataFrame, filename: str, fmt: CsvFormat, index: bool
     response = HttpResponse(("﻿" if fmt.bom else "") + text, content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
+
+
+def portfolio_table(history: pd.DataFrame) -> pd.DataFrame:
+    """Zwraca dzienną historię części portfela do eksportu: data, wartość, koszt zakupu i wynik."""
+    table = history.assign(wynik=history["value"] - history["cost"]).round(2)
+    table = table.rename(columns={"value": "wartosc", "cost": "koszt_zakupu"})
+    table.index = table.index.strftime("%Y-%m-%d")
+    table.index.name = "data"
+    return table

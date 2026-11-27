@@ -302,3 +302,25 @@ def correlation_chart(corr: pd.DataFrame) -> str:
     ))
     fig.update_yaxes(autorange="reversed", showgrid=False)
     return _html(_layout(fig, height=60 * len(corr) + 80, legend=False))
+
+
+def portfolio_chart(history: pd.DataFrame, currency: str, axis: TimeAxis) -> str:
+    """Wykres dziennej wartości części portfela w jednej walucie na tle łącznego kosztu zakupu."""
+    fig = go.Figure()
+    # Wartość ma kolor, koszt zakupu jest wyciszony na szaro i schodkowy - zmienia się tylko przy zakupie.
+    series = (("cost", "Koszt zakupu", TEXT_SECONDARY, "hv"), ("value", "Wartość", SERIES_COLORS[0], "linear"))
+    shifts = _label_shifts(history.iloc[-1], history.max().max() - history.min().min())
+    for column, label, color, shape in series:
+        line = history[column]
+        fig.add_trace(go.Scatter(
+            x=_wall_time(line.index), y=line, name=label, mode="lines",
+            line={"color": color, "width": 2, "shape": shape},
+            hovertemplate=f"{label}: %{{y:,.2f}} {currency}<extra></extra>",
+        ))
+        _end_label(fig, line, label, shifts[column])
+    fig.update_layout(hovermode="x unified", yaxis_title=currency)
+    fig.update_yaxes(tickformat=",~f")
+    _date_axis(fig, axis)
+    _layout(fig, height=360)
+    fig.update_layout(margin={"r": 110})
+    return _html(fig)

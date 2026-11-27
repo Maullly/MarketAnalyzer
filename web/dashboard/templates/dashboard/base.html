@@ -129,6 +129,7 @@
             <nav class="nav">
                 <a href="{% url 'dashboard:index' %}"{% if name == "index" or name == "instrument_detail" %} aria-current="page"{% endif %}>Przegląd</a>
                 <a href="{% url 'dashboard:instrument_list' %}"{% if name == "instrument_list" %} aria-current="page"{% endif %}>Instrumenty</a>
+                <a href="{% url 'dashboard:portfolio' %}"{% if name == "portfolio" %} aria-current="page"{% endif %}>Portfel</a>
                 <a href="{% url 'dashboard:alert_list' %}"{% if name == "alert_list" %} aria-current="page"{% endif %}>Alerty{% if triggered_alerts %} <span class="badge" title="Wyzwolone alerty">{{ triggered_alerts }}</span>{% endif %}</a>
             </nav>
         {% endwith %}

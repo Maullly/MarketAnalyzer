@@ -1,6 +1,7 @@
 from django import forms
 from django.core.validators import RegexValidator
-from market.models import Alert, Instrument
+from django.utils import timezone
+from market.models import Alert, Instrument, Position
 
 
 class AddInstrumentForm(forms.Form):
@@ -36,3 +37,30 @@ class AlertForm(forms.ModelForm):
         if threshold <= 0:
             raise forms.ValidationError("Próg musi być większy od zera; kierunek wybierasz w warunku.")
         return threshold
+
+
+class PositionForm(forms.ModelForm):
+    """Formularz zakupu: aktywny instrument, dodatnia ilość i cena, data zakupu nie z przyszłości."""
+
+    class Meta:
+        model = Position
+        fields = ["instrument", "quantity", "price", "bought_on"]
+        widgets = {
+            "quantity": forms.NumberInput(attrs={"step": "any", "min": "0", "placeholder": "np. 10 albo 0.05"}),
+            "price": forms.NumberInput(attrs={"step": "any", "min": "0"}),
+            "bought_on": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["instrument"].queryset = Instrument.objects.filter(is_active=True).order_by("symbol")
+        self.fields["instrument"].label_from_instance = lambda i: f"{i.symbol} ({i.currency})"
+
+    def clean(self):
+        data = super().clean()
+        for field in ("quantity", "price"):
+            if data.get(field) is not None and data[field] <= 0:
+                self.add_error(field, f"{self.fields[field].label.capitalize()} musi być większa od zera.")
+        if data.get("bought_on") and data["bought_on"] > timezone.localdate():
+            self.add_error("bought_on", "Data zakupu nie może być z przyszłości.")
+        return data
