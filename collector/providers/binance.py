@@ -3,15 +3,16 @@
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
-from .base import Bar, InstrumentInfo, ProviderError, get_json
+from .base import Bar, InstrumentInfo, IntradayBar, ProviderError, get_json
 
 BASE_URL = "https://api.binance.com/api/v3"
 MAX_LIMIT = 1000
-DAY_MS = 24 * 60 * 60 * 1000
+HOUR_MS = 60 * 60 * 1000
+DAY_MS = 24 * HOUR_MS
 
 
 class BinanceProvider:
-    """Notowania dzienne par handlowych Binance, np. BTCUSDT; dzień liczony w UTC."""
+    """Notowania dzienne i godzinowe par handlowych Binance, np. BTCUSDT; dzień liczony w UTC."""
 
     name = "binance"
 
@@ -31,28 +32,43 @@ class BinanceProvider:
 
     def daily_bars(self, symbol: str, start: date) -> list[Bar]:
         start_ms = int(datetime.combine(start, time.min, tzinfo=UTC).timestamp() * 1000)
-        bars: list[Bar] = []
+        return parse_klines(self._klines(symbol, "1d", DAY_MS, start_ms))
+
+    def hourly_bars(self, symbol: str, start: datetime) -> list[IntradayBar]:
+        return parse_hourly_klines(self._klines(symbol, "1h", HOUR_MS, int(start.timestamp() * 1000)))
+
+    def _klines(self, symbol: str, interval: str, step_ms: int, start_ms: int) -> list[list]:
+        rows: list[list] = []
         while True:
-            rows = get_json(
+            page = get_json(
                 f"{BASE_URL}/klines",
-                {"symbol": symbol.upper(), "interval": "1d", "startTime": start_ms, "limit": MAX_LIMIT},
+                {"symbol": symbol.upper(), "interval": interval, "startTime": start_ms, "limit": MAX_LIMIT},
             )
-            bars.extend(parse_klines(rows))
-            if len(rows) < MAX_LIMIT:
-                return bars
-            start_ms = rows[-1][0] + DAY_MS
+            rows.extend(page)
+            if len(page) < MAX_LIMIT:
+                return rows
+            start_ms = page[-1][0] + step_ms
+
+
+def _ohlcv(row: list) -> dict:
+    return {
+        "open": Decimal(row[1]),
+        "high": Decimal(row[2]),
+        "low": Decimal(row[3]),
+        "close": Decimal(row[4]),
+        "volume": Decimal(row[5]),
+    }
+
+
+def _opened_at(row: list) -> datetime:
+    return datetime.fromtimestamp(row[0] / 1000, tz=UTC)
 
 
 def parse_klines(rows: list[list]) -> list[Bar]:
     """Zamienia odpowiedź Binance (lista świec w kolejności: czas otwarcia, O, H, L, C, wolumen, ...) na notowania."""
-    return [
-        Bar(
-            trade_date=datetime.fromtimestamp(row[0] / 1000, tz=UTC).date(),
-            open=Decimal(row[1]),
-            high=Decimal(row[2]),
-            low=Decimal(row[3]),
-            close=Decimal(row[4]),
-            volume=Decimal(row[5]),
-        )
-        for row in rows
-    ]
+    return [Bar(trade_date=_opened_at(row).date(), **_ohlcv(row)) for row in rows]
+
+
+def parse_hourly_klines(rows: list[list]) -> list[IntradayBar]:
+    """Zamienia świece godzinowe Binance na notowania z początkiem świecy w UTC."""
+    return [IntradayBar(timestamp=_opened_at(row), **_ohlcv(row)) for row in rows]

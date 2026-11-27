@@ -47,13 +47,13 @@ def csv_format(name: str | None) -> CsvFormat:
     return FORMATS.get(name or DEFAULT_FORMAT, FORMATS[DEFAULT_FORMAT])
 
 
-def quotes_table(df: pd.DataFrame) -> pd.DataFrame:
-    """Zwraca tabelę notowań do eksportu: data, OHLCV, stopa zwrotu w procentach, SMA, wstęgi Bollingera, RSI i MACD."""
+def quotes_table(df: pd.DataFrame, hourly: bool = False) -> pd.DataFrame:
+    """Zwraca tabelę notowań do eksportu: data (dla świec 1h z godziną), OHLCV, stopa zwrotu i wskaźniki."""
     table = df.assign(return_pct=df["return"] * 100)[list(QUOTE_COLUMNS)]
     table = table.round({"return_pct": 4, "sma_20": 8, "sma_50": 8, "bb_upper": 8, "bb_lower": 8, "rsi_14": 2,
                          "macd": 8, "macd_signal": 8, "macd_hist": 8})
-    table.index = table.index.strftime("%Y-%m-%d")
-    table.index.name = "data"
+    table.index = table.index.strftime("%Y-%m-%d %H:%M" if hourly else "%Y-%m-%d")
+    table.index.name = "czas" if hourly else "data"
     return table.rename(columns=QUOTE_COLUMNS)
 
 

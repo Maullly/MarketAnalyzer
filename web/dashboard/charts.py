@@ -1,5 +1,7 @@
 """Wykresy Plotly dla dashboardu, zwracane jako fragmenty HTML do osadzenia w szablonie."""
 
+from dataclasses import dataclass
+
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.offline import get_plotlyjs_version
@@ -33,8 +35,10 @@ FONT = "system-ui, -apple-system, Segoe UI, sans-serif"
 CONFIG = {"displaylogo": False, "responsive": True, "locale": "pl", "modeBarButtonsToRemove": ["select2d", "lasso2d"]}
 
 HOVER_DATE = "%-d %b %Y"
+HOVER_TIME = "%-d %b %Y, %H:%M"
 DATE_TICKS = [
-    {"dtickrange": [None, "M1"], "value": "%-d %b"},
+    {"dtickrange": [None, 86_400_000], "value": "%H:%M<br>%-d %b"},
+    {"dtickrange": [86_400_000, "M1"], "value": "%-d %b"},
     {"dtickrange": ["M1", "M12"], "value": "%b %Y"},
     {"dtickrange": ["M12", None], "value": "%Y"},
 ]
@@ -59,13 +63,38 @@ def _layout(fig: go.Figure, height: int, legend: bool = True) -> go.Figure:
     return fig
 
 
-def _date_axis(fig: go.Figure, skip_weekends: bool) -> None:
-    # Akcje nie są notowane w weekendy, więc bez przerw na osi świece i słupki stoją obok siebie.
+@dataclass(frozen=True)
+class TimeAxis:
+    """Oś czasu wykresu: odcinki bez notowań do pominięcia i format daty w dymku."""
+
+    rangebreaks: tuple[dict, ...] = ()
+    hoverformat: str = HOVER_DATE
+
+    @classmethod
+    def daily(cls, skip_weekends: bool) -> "TimeAxis":
+        """Oś notowań dziennych; dla akcji bez weekendów, żeby świece i słupki stały obok siebie."""
+        return cls(rangebreaks=({"bounds": ["sat", "mon"]},) if skip_weekends else ())
+
+    @classmethod
+    def hourly(cls, index: pd.DatetimeIndex) -> "TimeAxis":
+        """Oś świec godzinowych z pominięciem przerw dłuższych niż świeca (noce, weekendy, święta)."""
+        times = _wall_time(index)
+        gaps = index.to_series().diff() > pd.Timedelta(hours=1)
+        breaks = tuple(
+            {"bounds": [(times[i - 1] + pd.Timedelta(hours=1)).isoformat(), times[i].isoformat()]}
+            for i in gaps.to_numpy().nonzero()[0]
+        )
+        return cls(rangebreaks=breaks, hoverformat=HOVER_TIME)
+
+
+def _wall_time(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    # Plotly nie obsługuje stref czasowych, więc dostaje sam czas lokalny bez przesunięcia względem UTC.
+    return index.tz_localize(None) if index.tz is not None else index
+
+
+def _date_axis(fig: go.Figure, axis: TimeAxis) -> None:
     fig.update_xaxes(
-        type="date",
-        tickformatstops=DATE_TICKS,
-        hoverformat=HOVER_DATE,
-        rangebreaks=[{"bounds": ["sat", "mon"]}] if skip_weekends else [],
+        type="date", tickformatstops=DATE_TICKS, hoverformat=axis.hoverformat, rangebreaks=list(axis.rangebreaks)
     )
 
 
@@ -75,7 +104,7 @@ def _html(fig: go.Figure) -> str:
 
 def _end_label(fig: go.Figure, series: pd.Series, text: str, yshift: int = 0) -> None:
     fig.add_annotation(
-        x=series.index[-1], y=series.iloc[-1], text=text, showarrow=False,
+        x=_wall_time(series.index)[-1], y=series.iloc[-1], text=text, showarrow=False,
         xanchor="left", xshift=6, yshift=yshift, font={"color": TEXT_PRIMARY, "size": 11},
     )
 
@@ -97,7 +126,7 @@ def volume_unit(volume: pd.Series) -> tuple[float, str]:
 
 
 def price_chart(
-    df: pd.DataFrame, currency: str, style: str = "candles", skip_weekends: bool = False, bands: bool = True
+    df: pd.DataFrame, currency: str, style: str = "candles", axis: TimeAxis = TimeAxis(), bands: bool = True
 ) -> str:
     """Wykres ceny (świece albo linia zamknięcia) ze średnimi SMA 20 i SMA 50 oraz opcjonalnie wstęgami Bollingera."""
     fmt = price_format(df["close"])
@@ -106,7 +135,8 @@ def price_chart(
         _bollinger_traces(fig, df, fmt)
     if style == "candles":
         fig.add_trace(go.Candlestick(
-            x=df.index, open=df["open"], high=df["high"], low=df["low"], close=df["close"], name="Notowania",
+            x=_wall_time(df.index), open=df["open"], high=df["high"], low=df["low"], close=df["close"],
+            name="Notowania",
             increasing={"line": {"color": UP, "width": 1}, "fillcolor": SURFACE},
             decreasing={"line": {"color": DOWN, "width": 1}, "fillcolor": DOWN},
             hovertemplate=(
@@ -117,7 +147,8 @@ def price_chart(
         fig.update_xaxes(rangeslider={"visible": False})
     else:
         fig.add_trace(go.Scatter(
-            x=df.index, y=df["close"], name="Zamknięcie", mode="lines", line={"color": CLOSE_LINE, "width": 2},
+            x=_wall_time(df.index), y=df["close"], name="Zamknięcie", mode="lines",
+            line={"color": CLOSE_LINE, "width": 2},
             hovertemplate=f"Zamknięcie: %{{y:{fmt}}} {currency}<extra></extra>",
         ))
         _end_label(fig, df["close"], "Zamknięcie")
@@ -128,7 +159,7 @@ def price_chart(
             continue
         label = column.replace("sma_", "SMA ")
         fig.add_trace(go.Scatter(
-            x=series.index, y=series, name=label, mode="lines", line={"color": color, "width": 2},
+            x=_wall_time(series.index), y=series, name=label, mode="lines", line={"color": color, "width": 2},
             hovertemplate=f"{label}: %{{y:{fmt}}}<extra></extra>",
         ))
         _end_label(fig, series, label)
@@ -136,7 +167,7 @@ def price_chart(
     fig.update_layout(hovermode="x unified", yaxis_title=currency)
     fig.update_yaxes(tickformat=fmt.replace("f", "~f"))
     fig.update_xaxes(showspikes=True, spikemode="across", spikethickness=1, spikecolor=AXIS, spikedash="solid")
-    _date_axis(fig, skip_weekends)
+    _date_axis(fig, axis)
     return _html(_layout(fig, height=440))
 
 
@@ -147,20 +178,20 @@ def _bollinger_traces(fig: go.Figure, df: pd.DataFrame, fmt: str) -> None:
     # Dolna krawędź wypełnia pole do górnej, a obie krawędzie przełącza jeden wpis legendy.
     common = {"mode": "lines", "line": {"color": BAND_LINE, "width": 1}, "legendgroup": "bollinger"}
     fig.add_trace(go.Scatter(
-        x=upper.index, y=upper, name="Wstęgi Bollingera (20, 2σ)", **common,
+        x=_wall_time(upper.index), y=upper, name="Wstęgi Bollingera (20, 2σ)", **common,
         hovertemplate=f"Górna wstęga: %{{y:{fmt}}}<extra></extra>",
     ))
     fig.add_trace(go.Scatter(
-        x=lower.index, y=lower, name="Dolna wstęga", showlegend=False, fill="tonexty", fillcolor=BAND_FILL,
+        x=_wall_time(lower.index), y=lower, name="Dolna wstęga", showlegend=False, fill="tonexty", fillcolor=BAND_FILL,
         **common, hovertemplate=f"Dolna wstęga: %{{y:{fmt}}}<extra></extra>",
     ))
 
 
-def rsi_chart(df: pd.DataFrame, skip_weekends: bool = False) -> str:
+def rsi_chart(df: pd.DataFrame, axis: TimeAxis = TimeAxis()) -> str:
     """Wykres RSI 14 w skali 0-100 z zaznaczonymi progami wyprzedania (30) i wykupienia (70)."""
     series = df["rsi_14"].dropna()
     fig = go.Figure(go.Scatter(
-        x=series.index, y=series, name="RSI 14", mode="lines", line={"color": RSI_COLOR, "width": 2},
+        x=_wall_time(series.index), y=series, name="RSI 14", mode="lines", line={"color": RSI_COLOR, "width": 2},
         hovertemplate="RSI 14: %{y:.1f}<extra></extra>",
     ))
     fig.add_hrect(y0=30, y1=70, fillcolor=RSI_ZONE, line_width=0, layer="below")
@@ -173,36 +204,36 @@ def rsi_chart(df: pd.DataFrame, skip_weekends: bool = False) -> str:
         )
     fig.update_layout(hovermode="x unified")
     fig.update_yaxes(range=[0, 100], tickvals=[0, 30, 50, 70, 100], showgrid=False)
-    _date_axis(fig, skip_weekends)
+    _date_axis(fig, axis)
     _layout(fig, height=220, legend=False)
     fig.update_layout(margin={"r": 90})
     return _html(fig)
 
 
-def macd_chart(df: pd.DataFrame, fmt: str, skip_weekends: bool = False) -> str:
+def macd_chart(df: pd.DataFrame, fmt: str, axis: TimeAxis = TimeAxis()) -> str:
     """Wykres MACD (12, 26, 9): histogram różnicy oraz linie MACD i sygnału na wspólnej osi."""
     data = df[["macd", "macd_signal", "macd_hist"]].dropna()
     fig = go.Figure()
     # Kolory histogramu jak przy świecach: zielony nad zerem, czerwony pod zerem; znak widać też po położeniu.
     # Histogram ma dwa kolory, więc nie trafia do legendy (pokazałaby tylko jeden) - opisuje go tekst nad wykresem.
     fig.add_trace(go.Bar(
-        x=data.index, y=data["macd_hist"], name="Histogram", showlegend=False,
+        x=_wall_time(data.index), y=data["macd_hist"], name="Histogram", showlegend=False,
         marker={"color": [UP if v >= 0 else DOWN for v in data["macd_hist"]], "line": {"width": 0}},
         hovertemplate=f"Histogram: %{{y:{fmt}}}<extra></extra>",
     ))
     for column, label, color in (("macd", "MACD", SMA_COLORS["sma_20"]), ("macd_signal", "Sygnał", SMA_COLORS["sma_50"])):
         fig.add_trace(go.Scatter(
-            x=data.index, y=data[column], name=label, mode="lines", line={"color": color, "width": 2},
+            x=_wall_time(data.index), y=data[column], name=label, mode="lines", line={"color": color, "width": 2},
             hovertemplate=f"{label}: %{{y:{fmt}}}<extra></extra>",
         ))
     fig.add_hline(y=0, line={"color": AXIS, "width": 1})
     fig.update_layout(hovermode="x unified", bargap=0.2)
     fig.update_yaxes(tickformat=fmt.replace("f", "~f"))
-    _date_axis(fig, skip_weekends)
+    _date_axis(fig, axis)
     return _html(_layout(fig, height=260))
 
 
-def benchmark_chart(normalized: pd.DataFrame, symbol: str, benchmark_symbol: str, skip_weekends: bool) -> str:
+def benchmark_chart(normalized: pd.DataFrame, symbol: str, benchmark_symbol: str, axis: TimeAxis) -> str:
     """Wykres instrumentu i punktu odniesienia przeskalowanych do 100 na pierwszym wspólnym notowaniu."""
     fig = go.Figure()
     # Instrument ma kolor, punkt odniesienia jest wyciszony na szaro - uwaga zostaje na instrumencie.
@@ -211,13 +242,13 @@ def benchmark_chart(normalized: pd.DataFrame, symbol: str, benchmark_symbol: str
     for column, label, color in series:
         line = normalized[column]
         fig.add_trace(go.Scatter(
-            x=line.index, y=line, name=label, mode="lines", line={"color": color, "width": 2},
+            x=_wall_time(line.index), y=line, name=label, mode="lines", line={"color": color, "width": 2},
             hovertemplate=f"{label}: %{{y:,.1f}}<extra></extra>",
         ))
         _end_label(fig, line, label, shifts[column])
     fig.add_hline(y=100, line={"color": AXIS, "width": 1})
     fig.update_layout(hovermode="x unified", yaxis_title="wartość (start = 100)")
-    _date_axis(fig, skip_weekends)
+    _date_axis(fig, axis)
     _layout(fig, height=360)
     fig.update_layout(margin={"r": 90})
     return _html(fig)
@@ -232,17 +263,17 @@ def _label_shifts(last: pd.Series, value_range: float) -> dict[str, int]:
     return shifts
 
 
-def volume_chart(df: pd.DataFrame, skip_weekends: bool = False) -> str:
-    """Wykres słupkowy dziennego wolumenu (jedna seria, bez legendy), w jednostkach tys./mln/mld."""
+def volume_chart(df: pd.DataFrame, axis: TimeAxis = TimeAxis()) -> str:
+    """Wykres słupkowy wolumenu każdej świecy (jedna seria, bez legendy), w jednostkach tys./mln/mld."""
     divisor, unit = volume_unit(df["volume"])
     fig = go.Figure(go.Bar(
-        x=df.index, y=df["volume"] / divisor, customdata=df["volume"],
+        x=_wall_time(df.index), y=df["volume"] / divisor, customdata=df["volume"],
         marker={"color": SERIES_COLORS[0], "line": {"width": 0}},
         hovertemplate="Wolumen: %{customdata:,.0f}<extra></extra>",
     ))
     fig.update_layout(bargap=0.2, yaxis_title=unit or None, hovermode="x unified")
     fig.update_yaxes(tickformat=",~f")
-    _date_axis(fig, skip_weekends)
+    _date_axis(fig, axis)
     return _html(_layout(fig, height=220, legend=False))
 
 
@@ -252,12 +283,12 @@ def comparison_chart(normalized_closes: pd.DataFrame, colors: dict[str, str]) ->
     for symbol in normalized_closes.columns:
         series = normalized_closes[symbol].dropna()
         fig.add_trace(go.Scatter(
-            x=series.index, y=series, name=symbol, mode="lines", line={"color": colors[symbol], "width": 2},
+            x=_wall_time(series.index), y=series, name=symbol, mode="lines", line={"color": colors[symbol], "width": 2},
             hovertemplate=f"{symbol}: %{{y:,.1f}}<extra></extra>",
         ))
     fig.add_hline(y=100, line={"color": AXIS, "width": 1})
     fig.update_layout(hovermode="x unified", yaxis_title="wartość (start = 100)")
-    _date_axis(fig, skip_weekends=False)
+    _date_axis(fig, TimeAxis())
     return _html(_layout(fig, height=420))
 
 

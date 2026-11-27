@@ -1,7 +1,7 @@
 """Wspólne typy i klient HTTP dla dostawców danych rynkowych."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
@@ -15,11 +15,7 @@ class ProviderError(Exception):
     """Dostawca danych nie zwrócił poprawnej odpowiedzi (błąd sieci, nieznany symbol, zmiana formatu)."""
 
 
-@dataclass(frozen=True)
-class Bar:
-    """Dzienne notowanie OHLCV w postaci niezależnej od dostawcy."""
-
-    trade_date: date
+class _OhlcvCheck:
     open: Decimal
     high: Decimal
     low: Decimal
@@ -37,6 +33,30 @@ class Bar:
 
 
 @dataclass(frozen=True)
+class Bar(_OhlcvCheck):
+    """Dzienne notowanie OHLCV w postaci niezależnej od dostawcy."""
+
+    trade_date: date
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+
+@dataclass(frozen=True)
+class IntradayBar(_OhlcvCheck):
+    """Notowanie godzinowe OHLCV; `timestamp` to początek świecy jako czas ze strefą UTC."""
+
+    timestamp: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+
+@dataclass(frozen=True)
 class InstrumentInfo:
     """Opis instrumentu pobrany od dostawcy: symbol, nazwa, waluta notowań i giełda."""
 
@@ -47,13 +67,15 @@ class InstrumentInfo:
 
 
 class Provider(Protocol):
-    """Kontrakt dostawcy danych: opis instrumentu i jego dzienne notowania od wskazanej daty."""
+    """Kontrakt dostawcy danych: opis instrumentu oraz jego notowania dzienne i godzinowe od wskazanej chwili."""
 
     name: str
 
     def describe(self, symbol: str) -> InstrumentInfo: ...
 
     def daily_bars(self, symbol: str, start: date) -> list[Bar]: ...
+
+    def hourly_bars(self, symbol: str, start: datetime) -> list[IntradayBar]: ...
 
 
 _session = requests.Session()

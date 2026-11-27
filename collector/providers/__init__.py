@@ -1,6 +1,6 @@
 """Dostawcy danych rynkowych; każdy typ instrumentu ma jednego dostawcę."""
 
-from .base import Bar, InstrumentInfo, Provider, ProviderError
+from .base import Bar, InstrumentInfo, IntradayBar, Provider, ProviderError
 from .binance import BinanceProvider
 from .yahoo import YahooProvider
 
@@ -12,4 +12,4 @@ PROVIDERS: dict[str, Provider] = {
     "index": YahooProvider(),
 }
 
-__all__ = ["PROVIDERS", "Bar", "InstrumentInfo", "Provider", "ProviderError"]
+__all__ = ["PROVIDERS", "Bar", "InstrumentInfo", "IntradayBar", "Provider", "ProviderError"]

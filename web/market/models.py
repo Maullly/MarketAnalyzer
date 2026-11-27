@@ -1,4 +1,4 @@
-"""Modele danych rynkowych: instrumenty, dzienne notowania (OHLCV) i historia pobrań."""
+"""Modele danych rynkowych: instrumenty, notowania dzienne i godzinowe (OHLCV) oraz historia pobrań."""
 
 import datetime
 
@@ -39,13 +39,23 @@ class Instrument(models.Model):
         return f"{self.symbol} ({self.name})"
 
 
-class Quote(models.Model):
-    """Dzienne notowanie instrumentu: ceny otwarcia, maksimum, minimum, zamknięcia i wolumen."""
+def _ohlcv_constraints(prefix: str) -> list[models.CheckConstraint]:
+    """Zwraca ograniczenia spójności notowania OHLCV z nazwami poprzedzonymi `prefix`."""
+    return [
+        models.CheckConstraint(condition=Q(low__gte=0), name=f"{prefix}_low_non_negative"),
+        models.CheckConstraint(condition=Q(volume__gte=0), name=f"{prefix}_volume_non_negative"),
+        models.CheckConstraint(
+            condition=Q(low__lte=F("open"), open__lte=F("high")), name=f"{prefix}_open_within_range"
+        ),
+        models.CheckConstraint(
+            condition=Q(low__lte=F("close"), close__lte=F("high")), name=f"{prefix}_close_within_range"
+        ),
+    ]
 
-    instrument = models.ForeignKey(
-        Instrument, on_delete=models.CASCADE, related_name="quotes", verbose_name="instrument"
-    )
-    trade_date = models.DateField("data notowania")
+
+class OhlcvFields(models.Model):
+    """Wspólne pola notowania: ceny otwarcia, maksimum, minimum, zamknięcia, wolumen i źródło danych."""
+
     # Osiem miejsc po przecinku, bo ceny części kryptowalut to ułamki centa.
     open = models.DecimalField("otwarcie", max_digits=20, decimal_places=8)
     high = models.DecimalField("maksimum", max_digits=20, decimal_places=8)
@@ -57,24 +67,50 @@ class Quote(models.Model):
     fetched_at = models.DateTimeField("pobrano", auto_now=True)
 
     class Meta:
+        abstract = True
+
+
+class Quote(OhlcvFields):
+    """Dzienne notowanie instrumentu: ceny otwarcia, maksimum, minimum, zamknięcia i wolumen."""
+
+    instrument = models.ForeignKey(
+        Instrument, on_delete=models.CASCADE, related_name="quotes", verbose_name="instrument"
+    )
+    trade_date = models.DateField("data notowania")
+
+    class Meta:
         verbose_name = "notowanie"
         verbose_name_plural = "notowania"
         ordering = ["instrument", "trade_date"]
         # Ograniczenia w bazie, a nie tylko w Pythonie, bo collector może kiedyś zapisywać z pominięciem ORM.
         constraints = [
             models.UniqueConstraint(fields=["instrument", "trade_date"], name="quote_instrument_date_unique"),
-            models.CheckConstraint(condition=Q(low__gte=0), name="quote_low_non_negative"),
-            models.CheckConstraint(condition=Q(volume__gte=0), name="quote_volume_non_negative"),
-            models.CheckConstraint(
-                condition=Q(low__lte=F("open"), open__lte=F("high")), name="quote_open_within_range"
-            ),
-            models.CheckConstraint(
-                condition=Q(low__lte=F("close"), close__lte=F("high")), name="quote_close_within_range"
-            ),
+            *_ohlcv_constraints("quote"),
         ]
 
     def __str__(self) -> str:
         return f"{self.instrument.symbol} {self.trade_date:%Y-%m-%d}: {self.close}"
+
+
+class IntradayQuote(OhlcvFields):
+    """Notowanie godzinowe instrumentu (świeca 1h); czas to początek świecy zapisany w UTC."""
+
+    instrument = models.ForeignKey(
+        Instrument, on_delete=models.CASCADE, related_name="intraday_quotes", verbose_name="instrument"
+    )
+    timestamp = models.DateTimeField("początek świecy")
+
+    class Meta:
+        verbose_name = "notowanie godzinowe"
+        verbose_name_plural = "notowania godzinowe"
+        ordering = ["instrument", "timestamp"]
+        constraints = [
+            models.UniqueConstraint(fields=["instrument", "timestamp"], name="intraday_instrument_time_unique"),
+            *_ohlcv_constraints("intraday"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.instrument.symbol} {self.timestamp:%Y-%m-%d %H:%M}: {self.close}"
 
 
 class FetchRun(models.Model):

@@ -24,7 +24,7 @@ MarketAnalyzer/
 ├── web/                  # projekt Django
 │   ├── manage.py
 │   ├── marketanalyzer/   # konfiguracja projektu (settings, urls, wsgi/asgi)
-│   ├── market/           # modele danych: Instrument, Quote (wspólne z collectorem)
+│   ├── market/           # modele danych: Instrument, Quote, IntradayQuote (wspólne z collectorem)
 │   └── dashboard/        # aplikacja: analiza i wizualizacja
 ├── requirements.txt
 ├── .env.example          # wzór konfiguracji lokalnej
@@ -51,36 +51,42 @@ Etap 1 - szkielet projektu:
       z ograniczeniami w bazie (unikalność instrument+dzień, spójność cen, nieujemny wolumen)
 - [x] collector: pobieranie dziennych notowań z Binance i Yahoo Finance do PostgreSQL
 - [x] analiza danych (Pandas) i wykresy (Plotly) w aplikacji `dashboard`
+- [x] notowania godzinowe (`IntradayQuote`, świece 1h) obok dziennych, z przełącznikiem interwału na stronie instrumentu
 
 ## Dashboard
 
 | Strona | Zawartość |
 |---|---|
 | `/` przegląd | wybór instrumentów, tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
-| `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, porównanie z indeksem, wykresy RSI i MACD, wolumen dzienny, pobranie danych tego instrumentu |
+| `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, porównanie z indeksem, wykresy RSI i MACD, wolumen, pobranie danych tego instrumentu; świece dzienne albo godzinowe |
 | `/instruments/` | dodawanie instrumentów (z automatycznym pobraniem roku historii), ukrywanie i usuwanie |
 
 - Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
+- Na stronie instrumentu przełącznik **Dzienne / Godzinowe** (parametr `?interval=1h`) zmienia świece na godzinowe
+  z okresami 7, 14, 30 i 60 dni. Wskaźniki (SMA, RSI, wstęgi Bollingera, MACD) liczone są wtedy na świecach
+  godzinowych, np. RSI 14 obejmuje 14 godzin. Oś czasu pomija noce, weekendy i dni bez sesji, a godziny
+  wyświetlane są w czasie polskim. Przegląd (`/`) pozostaje na notowaniach dziennych.
 - Wybór instrumentów na przeglądzie zapamiętuje sesja przeglądarki.
 - Wykresy są po polsku (nazwy miesięcy, przecinek dziesiętny, podpowiedzi paska narzędzi) dzięki
   słownikowi `web/dashboard/static/dashboard/plotly-locale-pl.js`. Przy akcjach oś czasu pomija weekendy.
 - Przyciski pobierania i dodawania uruchamiają collector jako osobny proces (`python -m collector ...`),
   więc collector pozostaje samodzielnym programem - strona WWW wywołuje go tak jak harmonogram zadań.
-- Eksport do CSV: na stronie instrumentu notowania z wybranego okresu (OHLCV, dzienna stopa zwrotu,
-  SMA 20 i SMA 50), na przeglądzie tabela statystyk wybranych instrumentów. Dwa warianty pliku:
+- Eksport do CSV: na stronie instrumentu notowania z wybranego okresu i interwału (OHLCV, stopa zwrotu
+  i wskaźniki; dla świec godzinowych kolumna `czas` z godziną), na przeglądzie tabela statystyk wybranych instrumentów. Dwa warianty pliku:
   **Excel** (średnik, przecinek dziesiętny, UTF-8 z BOM - otwiera się dwuklikiem w polskim Excelu)
   i **standardowy** (przecinek, kropka dziesiętna - do Pandas, R itp.).
 - Aplikacja nie ma logowania - przeznaczona jest do uruchamiania lokalnie.
 
 Statystyki (`web/dashboard/analysis.py`):
 - **zmiana 1D i w okresie** - względem poprzedniego i pierwszego zamknięcia w okresie,
-- **zmienność roczna** - odchylenie standardowe dziennych stóp zwrotu × √252 dla akcji, × √365 dla kryptowalut,
+- **zmienność roczna** - odchylenie standardowe dziennych stóp zwrotu × √252 dla akcji, × √365 dla kryptowalut;
+  dla świec godzinowych mnożnik to √(mediana świec na dzień × 252 albo 365),
 - **maksymalne obsunięcie** - największy spadek ceny od wcześniejszego szczytu w okresie,
 - **RSI 14** - wskaźnik siły względnej metodą Wildera (wygładzanie wykładnicze z wagą 1/14);
   od 70 strefa wykupienia, do 30 wyprzedania,
 - **wstęgi Bollingera (20, 2σ)** - SMA 20 plus/minus dwa odchylenia standardowe (populacji) z 20 dni;
-  wskaźniki liczone są z 150-dniowym zapasem historii przed okresem, żeby zgadzały się z wartościami
-  liczonymi na pełnej historii,
+  wskaźniki liczone są z 150-dniowym zapasem historii przed okresem (dla świec godzinowych 150 świec),
+  żeby zgadzały się z wartościami liczonymi na pełnej historii,
 - **MACD (12, 26, 9)** - różnica średnich wykładniczych z 12 i 26 dni, linia sygnału (EMA 9 z MACD) i histogram,
 - **porównanie z punktem odniesienia** - zwrot instrumentu i indeksu, różnica w punktach procentowych,
   beta (kowariancja dziennych zwrotów / wariancja zwrotów indeksu) i korelacja, liczone na wspólnych dniach.
@@ -91,7 +97,8 @@ Statystyki (`web/dashboard/analysis.py`):
 
 ## Collector
 
-Pobiera dzienne notowania OHLCV i zapisuje je w tabelach aplikacji `market` (przez Django ORM).
+Pobiera notowania OHLCV dzienne (`market_quote`) i godzinowe (`market_intradayquote`, początek świecy w UTC)
+i zapisuje je w tabelach aplikacji `market` (przez Django ORM).
 
 | Typ instrumentu | Źródło | Przykładowe symbole |
 |---|---|---|
@@ -110,13 +117,20 @@ python -m collector add ETFBW20TR.WA --type index --name "WIG20TR (Beta ETF WIG2
 ```powershell
 python -m collector add BTCUSDT --type crypto     # nazwa, waluta i giełda pobierane z API
 python -m collector add CDR.WA --type stock
-python -m collector fetch                         # wszystkie aktywne instrumenty
+python -m collector fetch                         # wszystkie aktywne instrumenty, świece dzienne i godzinowe
 python -m collector fetch --symbol AAPL --days 30 # wybrane symbole, ostatnie 30 dni
+python -m collector fetch --interval 1h           # tylko świece godzinowe (1d - tylko dzienne)
 python -m collector list                          # instrumenty i liczba notowań
 ```
 
 - Pierwsze pobranie obejmuje rok wstecz, kolejne zaczynają od ostatniego zapisanego dnia.
   Ten dzień jest pobierany ponownie, bo mógł zostać zapisany w trakcie sesji.
+- Świece godzinowe: pierwsze pobranie obejmuje 60 dni, kolejne zaczynają od ostatniej zapisanej świecy.
+  Yahoo udostępnia świece godzinowe najwyżej z 730 ostatnich dni. Akcje z USA mają świece od 9:30 czasu
+  nowojorskiego (ostatnia sesji trwa pół godziny). Punkt z bieżącą ceną, który Yahoo dokleja na końcu
+  odpowiedzi poza siatką pełnych świec, jest pomijany.
+- Błąd świec godzinowych instrumentu oznacza go w historii pobrań jako nieudany, nawet jeśli notowania
+  dzienne zapisały się poprawnie.
 - Notowanie z istniejącym dniem jest nadpisywane, a notowanie niespójne (np. zamknięcie powyżej
   maksimum) pomijane z ostrzeżeniem.
 - Błąd jednego instrumentu nie przerywa pozostałych. Kod wyjścia 1 oznacza, że coś się nie udało.

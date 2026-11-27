@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import FetchRun, Instrument, Quote
+from .models import FetchRun, Instrument, IntradayQuote, Quote
 
 
 @admin.register(Instrument)
@@ -16,6 +16,16 @@ class QuoteAdmin(admin.ModelAdmin):
     list_filter = ["instrument__instrument_type", "source"]
     search_fields = ["instrument__symbol"]
     date_hierarchy = "trade_date"
+    list_select_related = ["instrument"]
+    autocomplete_fields = ["instrument"]
+
+
+@admin.register(IntradayQuote)
+class IntradayQuoteAdmin(admin.ModelAdmin):
+    list_display = ["instrument", "timestamp", "open", "high", "low", "close", "volume", "source"]
+    list_filter = ["instrument__instrument_type", "source"]
+    search_fields = ["instrument__symbol"]
+    date_hierarchy = "timestamp"
     list_select_related = ["instrument"]
     autocomplete_fields = ["instrument"]
 

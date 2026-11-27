@@ -28,11 +28,15 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--symbol", nargs="+", help="tylko wskazane symbole")
     fetch.add_argument("--days", type=int, help="pobierz ostatnie N dni zamiast od ostatniego zapisanego")
     fetch.add_argument(
+        "--interval", nargs="+", choices=["1d", "1h"], default=["1d", "1h"],
+        help="notowania dzienne (1d), godzinowe (1h) albo oba (domyślnie)",
+    )
+    fetch.add_argument(
         "--trigger", choices=["schedule", "web", "cli"], default="cli",
         help="kto uruchamia pobranie (zapisywane w historii pobrań)",
     )
 
-    commands.add_parser("list", help="pokaż instrumenty i liczbę notowań")
+    commands.add_parser("list", help="pokaż instrumenty i liczbę notowań dziennych i godzinowych")
     return parser
 
 
@@ -47,7 +51,9 @@ def cmd_add(args) -> int:
 def cmd_fetch(args) -> int:
     from market.models import FetchRun, Instrument
 
-    from .service import collect
+    from django.utils import timezone
+
+    from .service import HOURLY, collect
 
     instruments = Instrument.objects.filter(is_active=True)
     if args.symbol:
@@ -60,20 +66,28 @@ def cmd_fetch(args) -> int:
     errors: list[str] = []
     try:
         for instrument in instruments:
-            # Błąd jednego instrumentu nie przerywa pobierania pozostałych.
-            try:
-                result = collect(instrument, args.days)
-            except ProviderError as exc:
+            failed = False
+            for interval in args.interval:
+                # Błąd jednego instrumentu albo interwału nie przerywa pobierania pozostałych.
+                try:
+                    result = collect(instrument, args.days, interval)
+                except ProviderError as exc:
+                    failed = True
+                    errors.append(f"{instrument.symbol} {interval}: {exc}")
+                    log.error("%s %s: %s", instrument.symbol, interval, exc)
+                    continue
+                run.quotes_saved += result.saved
+                start = result.start
+                if interval == HOURLY:
+                    start = timezone.localtime(start).strftime("%Y-%m-%d %H:%M")
+                log.info(
+                    "%s %s: od %s zapisano notowań: %d, pominięto niespójnych: %d",
+                    instrument.symbol, interval, start, result.saved, result.skipped,
+                )
+            if failed:
                 run.instruments_failed += 1
-                errors.append(f"{instrument.symbol}: {exc}")
-                log.error("%s: %s", instrument.symbol, exc)
-                continue
-            run.instruments_ok += 1
-            run.quotes_saved += result.saved
-            log.info(
-                "%s: od %s zapisano notowań: %d, pominięto niespójnych: %d",
-                instrument.symbol, result.start, result.saved, result.skipped,
-            )
+            else:
+                run.instruments_ok += 1
     except Exception as exc:
         # Nieoczekiwany błąd (np. utrata połączenia z bazą) też kończy przebieg w historii, a nie zostawia go w toku.
         run.instruments_failed += 1
@@ -91,7 +105,11 @@ def cmd_list(args) -> int:
     instruments = Instrument.objects.annotate(count=Count("quotes"), last=Max("quotes__trade_date")).order_by("symbol")
     for i in instruments:
         status = "" if i.is_active else " (nieaktywny)"
-        print(f"{i.symbol:<12} {i.instrument_type:<7} {i.currency:<5} notowań: {i.count:>5}, ostatnie: {i.last}{status}")
+        hourly = i.intraday_quotes.count()
+        print(
+            f"{i.symbol:<12} {i.instrument_type:<7} {i.currency:<5} notowań: {i.count:>5}, ostatnie: {i.last}, "
+            f"godzinowych: {hourly:>5}{status}"
+        )
     return 0
 
 

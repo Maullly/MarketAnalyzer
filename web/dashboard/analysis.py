@@ -2,10 +2,11 @@
 
 import math
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pandas as pd
-from market.models import Instrument, Quote
+from django.utils import timezone
+from market.models import Instrument, IntradayQuote, Quote
 
 SMA_WINDOWS = (20, 50)
 RSI_PERIOD = 14
@@ -19,6 +20,9 @@ PERIODS_PER_YEAR = {Instrument.Type.STOCK: 252, Instrument.Type.INDEX: 252, Inst
 # Zapas kalendarzowy na rozbieg wskaźników: SMA 50 potrzebuje 50 sesji, a wygładzanie Wildera w RSI
 # zbiega do wartości liczonej na pełnej historii dopiero po ok. 100 sesjach.
 WARMUP_DAYS = 150
+# Ten sam rozbieg dla świec godzinowych liczony w świecach, bo ich liczba na dzień zależy od rynku.
+WARMUP_BARS = 150
+OHLCV = ["open", "high", "low", "close", "volume"]
 
 
 @dataclass(frozen=True)
@@ -27,6 +31,8 @@ class Summary:
 
     first_date: date
     last_date: date
+    # Czas ostatniego notowania; dla świec godzinowych także z godziną.
+    last_at: datetime
     last_close: float
     change_1d_pct: float | None
     period_return_pct: float
@@ -54,19 +60,39 @@ def quotes_frame(instrument: Instrument, start: date) -> pd.DataFrame:
     rows = (
         Quote.objects.filter(instrument=instrument, trade_date__gte=start - timedelta(days=WARMUP_DAYS))
         .order_by("trade_date")
-        .values("trade_date", "open", "high", "low", "close", "volume")
+        .values("trade_date", *OHLCV)
     )
-    df = pd.DataFrame.from_records(rows, columns=["trade_date", "open", "high", "low", "close", "volume"])
+    df = pd.DataFrame.from_records(rows, columns=["trade_date", *OHLCV])
     if df.empty:
         return df
     df = df.set_index(pd.to_datetime(df.pop("trade_date"))).astype(float)
+    return with_indicators(df)[lambda d: d.index >= pd.Timestamp(start)]
+
+
+def intraday_frame(instrument: Instrument, start: datetime) -> pd.DataFrame:
+    """Zwraca świece godzinowe od `start` z kolumnami jak w `quotes_frame`; indeks to czas lokalny ze strefą."""
+    quotes = IntradayQuote.objects.filter(instrument=instrument)
+    warmup = quotes.filter(timestamp__lt=start).order_by("-timestamp").values_list("timestamp", flat=True)
+    first = next(iter(warmup[WARMUP_BARS - 1:WARMUP_BARS]), None) or warmup.last() or start
+    rows = quotes.filter(timestamp__gte=first).order_by("timestamp").values("timestamp", *OHLCV)
+    df = pd.DataFrame.from_records(rows, columns=["timestamp", *OHLCV])
+    if df.empty:
+        return df
+    # Indeks ze strefą, a nie sam czas lokalny, żeby godzina powtórzona przy zmianie czasu nie dała duplikatów.
+    index = pd.to_datetime(df.pop("timestamp"), utc=True).dt.tz_convert(timezone.get_current_timezone_name())
+    df = df.set_index(pd.DatetimeIndex(index)).astype(float)
+    return with_indicators(df)[lambda d: d.index >= pd.Timestamp(start)]
+
+
+def with_indicators(df: pd.DataFrame) -> pd.DataFrame:
+    """Dopisuje do notowań OHLCV stopę zwrotu, SMA 20/50, RSI 14, wstęgi Bollingera i MACD liczone na świecach."""
     df["return"] = df["close"].pct_change()
     for window in SMA_WINDOWS:
         df[f"sma_{window}"] = df["close"].rolling(window, min_periods=window).mean()
     df["rsi_14"] = rsi(df["close"], RSI_PERIOD)
     df["bb_upper"], df["bb_lower"] = bollinger_bands(df["close"], BOLLINGER_WINDOW, BOLLINGER_WIDTH)
     df["macd"], df["macd_signal"], df["macd_hist"] = macd(df["close"])
-    return df[df.index >= pd.Timestamp(start)]
+    return df
 
 
 def macd(close: pd.Series, fast: int = MACD_FAST, slow: int = MACD_SLOW, signal: int = MACD_SIGNAL):
@@ -109,7 +135,13 @@ def _last_value(df: pd.DataFrame, column: str) -> float | None:
     return float(df[column].iloc[-1])
 
 
-def summarize(df: pd.DataFrame, periods_per_year: int) -> Summary:
+def bars_per_year(df: pd.DataFrame, instrument_type: str) -> float:
+    """Zwraca liczbę świec w roku do skalowania zmienności: mediana świec na dzień razy liczba dni notowań."""
+    per_day = df.groupby(df.index.date).size().median()
+    return float(per_day * PERIODS_PER_YEAR[instrument_type])
+
+
+def summarize(df: pd.DataFrame, periods_per_year: float) -> Summary:
     """Zwraca statystyki okresu dla ramki z `quotes_frame`; ramka musi mieć co najmniej jedno notowanie."""
     close = df["close"]
     returns = df["return"].iloc[1:]
@@ -118,6 +150,7 @@ def summarize(df: pd.DataFrame, periods_per_year: int) -> Summary:
     return Summary(
         first_date=df.index[0].date(),
         last_date=df.index[-1].date(),
+        last_at=df.index[-1].to_pydatetime(),
         last_close=float(close.iloc[-1]),
         change_1d_pct=None if change_1d is None else change_1d * 100,
         period_return_pct=(close.iloc[-1] / close.iloc[0] - 1) * 100,

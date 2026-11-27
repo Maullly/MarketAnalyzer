@@ -2,14 +2,15 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.db.models import Count, Max
+from django.db.models import Count, Max, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
-from market.models import FetchRun, Instrument
+from market.models import FetchRun, Instrument, IntradayQuote
 
 from . import analysis, charts, exports
 from .collector_runner import RunResult, run_collector
@@ -17,6 +18,10 @@ from .forms import AddInstrumentForm
 
 PERIODS = [30, 90, 180, 365]
 DEFAULT_PERIOD = 180
+DAILY, HOURLY = "1d", "1h"
+# Okresy wykresów godzinowych w dniach; najdłuższy mieści się w historii pobieranej przez collector.
+HOURLY_PERIODS = [7, 14, 30, 60]
+DEFAULT_HOURLY_PERIOD = 14
 SELECTION_SESSION_KEY = "selected_instruments"
 MESSAGE_LEVELS = {"INFO": messages.SUCCESS, "WARNING": messages.WARNING, "ERROR": messages.ERROR}
 
@@ -34,12 +39,32 @@ def _fetch_status() -> dict:
     return {"last_run": last_run, "last_scheduled": last_scheduled, "schedule_overdue": overdue}
 
 
-def _period(request) -> int:
+def _interval(request) -> str:
+    return HOURLY if request.GET.get("interval") == HOURLY else DAILY
+
+
+def _period(request, interval: str = DAILY) -> int:
+    periods, default = (HOURLY_PERIODS, DEFAULT_HOURLY_PERIOD) if interval == HOURLY else (PERIODS, DEFAULT_PERIOD)
     try:
-        days = int(request.GET.get("days", DEFAULT_PERIOD))
+        days = int(request.GET.get("days", default))
     except ValueError:
-        return DEFAULT_PERIOD
-    return days if days in PERIODS else DEFAULT_PERIOD
+        return default
+    return days if days in periods else default
+
+
+def _frame(instrument: Instrument, days: int, interval: str):
+    """Zwraca notowania instrumentu z ostatnich `days` dni w interwale dziennym albo godzinowym."""
+    if interval == HOURLY:
+        return analysis.intraday_frame(instrument, timezone.now() - timedelta(days=days))
+    return analysis.quotes_frame(instrument, timezone.localdate() - timedelta(days=days))
+
+
+def _time_axis(instrument: Instrument, index, interval: str, skip_weekends: bool | None = None) -> charts.TimeAxis:
+    if interval == HOURLY:
+        return charts.TimeAxis.hourly(index)
+    if skip_weekends is None:
+        skip_weekends = instrument.instrument_type != Instrument.Type.CRYPTO
+    return charts.TimeAxis.daily(skip_weekends)
 
 
 def _instrument_colors() -> dict[int, str]:
@@ -133,46 +158,61 @@ def _benchmark_choice(request, instrument: Instrument) -> tuple[list[Instrument]
 
 
 def instrument_detail(request, pk: int):
-    """Zwraca analizę jednego instrumentu: statystyki, wykres ceny ze średnimi i wykres wolumenu."""
+    """Zwraca analizę jednego instrumentu na świecach dziennych albo godzinowych: statystyki, wskaźniki i wolumen."""
     instrument = get_object_or_404(Instrument, pk=pk)
-    days = _period(request)
-    df = analysis.quotes_frame(instrument, timezone.localdate() - timedelta(days=days))
+    interval = _interval(request)
+    days = _period(request, interval)
+    df = _frame(instrument, days, interval)
 
     style = request.GET.get("chart")
     style = style if style in charts.CHART_STYLES else charts.CHART_STYLES[0]
     bands = request.GET.get("bb") != "0"
-    skip_weekends = instrument.instrument_type != Instrument.Type.CRYPTO
     benchmarks, benchmark = _benchmark_choice(request, instrument)
     vs = str(benchmark.pk) if benchmark else "none"
 
+    def params(**changes) -> str:
+        """Zwraca parametry adresu z bieżącymi ustawieniami widoku; zmiana na None usuwa parametr."""
+        values = {"interval": interval, "days": days, "chart": style, "bb": int(bands), "vs": vs} | changes
+        # Interwał dzienny jest domyślny, więc nie trafia do adresu.
+        return urlencode({k: v for k, v in values.items() if v is not None and (k, v) != ("interval", DAILY)})
+
     def query(**changes) -> str:
-        params = {"days": days, "chart": style, "bb": int(bands), "vs": vs} | changes
-        return "?" + urlencode(params)
+        return "?" + params(**changes)
 
     context = {
         "instrument": instrument,
+        "interval": interval,
+        "hourly": interval == HOURLY,
+        # Wskaźniki liczone są na świecach, więc ich okresy podajemy w godzinach albo dniach.
+        "unit": "godzin" if interval == HOURLY else "dni",
         "days": days,
-        "periods": PERIODS,
+        "periods": HOURLY_PERIODS if interval == HOURLY else PERIODS,
         "style": style,
         "bands": bands,
         "benchmarks": benchmarks,
         "benchmark": benchmark,
         # Linki filtrów zmieniają jeden parametr i zachowują pozostałe ustawienia widoku.
-        "period_suffix": "&" + urlencode({"chart": style, "bb": int(bands), "vs": vs}),
+        "period_suffix": "&" + params(days=None),
         "style_urls": {name: query(chart=name) for name in charts.CHART_STYLES},
         "bands_toggle_url": query(bb=int(not bands)),
+        # Zmiana interwału wraca do domyślnego okresu, bo okresy obu interwałów są różne.
+        "interval_urls": {
+            DAILY: query(interval=DAILY, days=DEFAULT_PERIOD),
+            HOURLY: query(interval=HOURLY, days=DEFAULT_HOURLY_PERIOD),
+        },
     }
     if not df.empty:
+        axis = _time_axis(instrument, df.index, interval)
         context.update(
-            summary=analysis.summarize(df, analysis.PERIODS_PER_YEAR[instrument.instrument_type]),
-            price_chart=charts.price_chart(df, instrument.currency, style, skip_weekends, bands),
-            rsi_chart=charts.rsi_chart(df, skip_weekends),
-            macd_chart=charts.macd_chart(df, charts.price_format(df["close"]), skip_weekends),
-            volume_chart=charts.volume_chart(df, skip_weekends),
+            summary=analysis.summarize(df, analysis.bars_per_year(df, instrument.instrument_type)),
+            price_chart=charts.price_chart(df, instrument.currency, style, axis, bands),
+            rsi_chart=charts.rsi_chart(df, axis),
+            macd_chart=charts.macd_chart(df, charts.price_format(df["close"]), axis),
+            volume_chart=charts.volume_chart(df, axis),
             plotly_js_url=charts.PLOTLY_JS_URL,
         )
         if benchmark:
-            benchmark_df = analysis.quotes_frame(benchmark, timezone.localdate() - timedelta(days=days))
+            benchmark_df = _frame(benchmark, days, interval)
             comparison = (
                 analysis.compare_with_benchmark(df["close"], benchmark_df["close"]) if not benchmark_df.empty else None
             )
@@ -180,7 +220,8 @@ def instrument_detail(request, pk: int):
             if comparison:
                 both_crypto = Instrument.Type.CRYPTO == instrument.instrument_type == benchmark.instrument_type
                 context["benchmark_chart"] = charts.benchmark_chart(
-                    comparison.normalized, instrument.symbol, benchmark.symbol, skip_weekends=not both_crypto
+                    comparison.normalized, instrument.symbol, benchmark.symbol,
+                    _time_axis(instrument, comparison.normalized.index, interval, skip_weekends=not both_crypto),
                 )
     return render(request, "dashboard/instrument_detail.html", context)
 
@@ -188,9 +229,15 @@ def instrument_detail(request, pk: int):
 def instrument_list(request):
     """Zwraca listę wszystkich instrumentów z liczbą notowań oraz formularz dodania nowego."""
     colors = _instrument_colors()
+    # Notowania godzinowe przez podzapytania: drugie złączenie w tym samym zapytaniu mnożyłoby liczby notowań.
+    intraday = IntradayQuote.objects.filter(instrument=OuterRef("pk")).order_by().values("instrument")
     instruments = list(
         Instrument.objects.annotate(
-            count=Count("quotes"), last=Max("quotes__trade_date"), fetched=Max("quotes__fetched_at")
+            count=Count("quotes"),
+            last=Max("quotes__trade_date"),
+            fetched=Max("quotes__fetched_at"),
+            hourly_count=Coalesce(Subquery(intraday.annotate(n=Count("pk")).values("n")), 0),
+            hourly_last=Subquery(intraday.annotate(last=Max("timestamp")).values("last")),
         ).order_by("-is_active", "symbol")
     )
     for instrument in instruments:
@@ -234,9 +281,9 @@ def instrument_toggle(request, pk: int):
 
 @require_POST
 def instrument_delete(request, pk: int):
-    """Usuwa instrument razem ze wszystkimi jego notowaniami."""
+    """Usuwa instrument razem ze wszystkimi jego notowaniami (dziennymi i godzinowymi)."""
     instrument = get_object_or_404(Instrument, pk=pk)
-    count = instrument.quotes.count()
+    count = instrument.quotes.count() + instrument.intraday_quotes.count()
     instrument.delete()
     messages.success(request, f"Usunięto {instrument.symbol} oraz notowania w liczbie {count}.")
     return redirect("dashboard:instrument_list")
@@ -252,15 +299,16 @@ def fetch_quotes(request):
 
 
 def export_quotes(request, pk: int):
-    """Zwraca plik CSV z notowaniami instrumentu w wybranym okresie (z dzienną stopą zwrotu i średnimi)."""
+    """Zwraca plik CSV z notowaniami instrumentu (dziennymi albo godzinowymi) w wybranym okresie ze wskaźnikami."""
     instrument = get_object_or_404(Instrument, pk=pk)
-    days = _period(request)
-    df = analysis.quotes_frame(instrument, timezone.localdate() - timedelta(days=days))
+    interval = _interval(request)
+    df = _frame(instrument, _period(request, interval), interval)
     if df.empty:
         raise Http404("Brak notowań w wybranym okresie.")
-    filename = exports.export_filename(instrument.symbol, df.index[0].date(), df.index[-1].date())
+    hourly = interval == HOURLY
+    parts = [instrument.symbol, *([HOURLY] if hourly else []), df.index[0].date(), df.index[-1].date()]
     fmt = exports.csv_format(request.GET.get("format"))
-    return exports.csv_response(exports.quotes_table(df), filename, fmt, index=True)
+    return exports.csv_response(exports.quotes_table(df, hourly), exports.export_filename(*parts), fmt, index=True)
 
 
 def export_summary(request):

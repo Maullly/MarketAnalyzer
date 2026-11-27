@@ -3,25 +3,32 @@ from decimal import Decimal
 from unittest import mock
 
 from django.test import TestCase
-from market.models import FetchRun, Instrument
+from market.models import FetchRun, Instrument, IntradayQuote, Quote
 
 from collector.__main__ import main
-from collector.providers import Bar, ProviderError
+from collector.providers import Bar, IntradayBar, ProviderError
 
 
 class StubProvider:
-    """Dostawca testowy: dla symboli z `failing` zgłasza błąd, pozostałym zwraca jedno notowanie."""
+    """Dostawca testowy: dla symboli z `failing` zgłasza błąd, pozostałym zwraca jedno notowanie w interwale."""
 
     name = "stub"
 
-    def __init__(self, failing=()):
+    def __init__(self, failing=(), failing_hourly=()):
         self.failing = set(failing)
+        self.failing_hourly = set(failing_hourly)
 
     def daily_bars(self, symbol, start):
         if symbol in self.failing:
             raise ProviderError(f"brak danych dla {symbol}")
         one = Decimal("1")
         return [Bar(datetime.date(2026, 11, 24), one, one, one, one, one)]
+
+    def hourly_bars(self, symbol, start):
+        if symbol in self.failing | self.failing_hourly:
+            raise ProviderError(f"brak świec dla {symbol}")
+        one = Decimal("1")
+        return [IntradayBar(datetime.datetime(2026, 11, 24, 9, tzinfo=datetime.UTC), one, one, one, one, one)]
 
 
 class FetchRunTests(TestCase):
@@ -39,7 +46,7 @@ class FetchRunTests(TestCase):
         self.assertEqual(self.fetch(StubProvider(), "--trigger", "schedule"), 0)
         run = FetchRun.objects.get()
         self.assertEqual((run.trigger, run.status), (FetchRun.Trigger.SCHEDULE, FetchRun.Status.OK))
-        self.assertEqual((run.instruments_ok, run.quotes_saved), (2, 2))
+        self.assertEqual((run.instruments_ok, run.quotes_saved), (2, 4))
         self.assertIsNotNone(run.finished_at)
 
     def test_partial_failure_is_recorded_with_errors(self):
@@ -47,7 +54,20 @@ class FetchRunTests(TestCase):
         self.assertEqual(self.fetch(StubProvider(failing={"BBB"})), 1)
         run = FetchRun.objects.get()
         self.assertEqual(run.status, FetchRun.Status.PARTIAL)
-        self.assertIn("BBB: brak danych dla BBB", run.errors)
+        self.assertIn("BBB 1d: brak danych dla BBB", run.errors)
+
+    def test_interval_option_limits_fetch_to_daily_quotes(self):
+        """Opcja --interval 1d pobiera tylko notowania dzienne."""
+        self.assertEqual(self.fetch(StubProvider(), "--interval", "1d"), 0)
+        self.assertEqual((Quote.objects.count(), IntradayQuote.objects.count()), (2, 0))
+
+    def test_hourly_failure_marks_instrument_as_failed(self):
+        """Błąd samych świec godzinowych oznacza instrument jako nieudany, a notowania dzienne są zapisane."""
+        self.assertEqual(self.fetch(StubProvider(failing_hourly={"BBB"})), 1)
+        run = FetchRun.objects.get()
+        self.assertEqual((run.status, run.instruments_ok, run.instruments_failed), (FetchRun.Status.PARTIAL, 1, 1))
+        self.assertIn("BBB 1h: brak świec dla BBB", run.errors)
+        self.assertEqual(Quote.objects.filter(instrument__symbol="BBB").count(), 1)
 
     def test_unexpected_error_still_finishes_run(self):
         """Nieoczekiwany wyjątek kończy przebieg jako błąd zamiast zostawiać go w toku."""

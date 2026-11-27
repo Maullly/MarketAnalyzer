@@ -6,7 +6,7 @@ import pandas as pd
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from market.models import FetchRun, Instrument, Quote
+from market.models import FetchRun, Instrument, IntradayQuote, Quote
 
 from . import analysis, charts
 from .collector_runner import RunResult, parse_log
@@ -504,3 +504,80 @@ class BenchmarkViewTests(TestCase):
         self.assertIsNone(response.context["benchmark"])
         self.assertNotIn("comparison", response.context)
         self.assertContains(response, "vs=none")
+
+
+class HourlyAnalysisTests(SimpleTestCase):
+    def test_hourly_axis_skips_gaps_longer_than_one_candle(self):
+        """Oś godzinowa pomija przerwę nocną od końca ostatniej świecy do pierwszej świecy kolejnej sesji."""
+        times = ["2026-11-24 09:00", "2026-11-24 10:00", "2026-11-24 11:00", "2026-11-25 09:00"]
+        index = pd.DatetimeIndex(times).tz_localize("Europe/Warsaw")
+        axis = charts.TimeAxis.hourly(index)
+        self.assertEqual(axis.rangebreaks, ({"bounds": ["2026-11-24T12:00:00", "2026-11-25T09:00:00"]},))
+        self.assertEqual(axis.hoverformat, charts.HOVER_TIME)
+
+    def test_bars_per_year_scales_by_candles_per_session(self):
+        """Akcja z 7 świecami na sesję ma 7 × 252 świec w roku, a notowania dzienne po prostu 252."""
+        index = pd.DatetimeIndex([f"2026-11-{day} {hour}:30" for day in (23, 24, 25) for hour in range(9, 16)])
+        hourly = pd.DataFrame({"close": 1.0}, index=index)
+        self.assertEqual(analysis.bars_per_year(hourly, Instrument.Type.STOCK), 7 * 252)
+        self.assertEqual(analysis.bars_per_year(frame([1.0, 2.0]), Instrument.Type.STOCK), 252)
+
+
+class HourlyViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        last_hour = timezone.now().replace(minute=0, second=0, microsecond=0)
+        cls.crypto = Instrument.objects.create(
+            symbol="BTCUSDT", name="BTC/USDT", instrument_type=Instrument.Type.CRYPTO, currency="USDT"
+        )
+        cls.stock = Instrument.objects.create(symbol="AAA", name="AAA", instrument_type="stock", currency="USD")
+        IntradayQuote.objects.bulk_create(
+            IntradayQuote(
+                instrument=cls.crypto, timestamp=last_hour - datetime.timedelta(hours=h), open=Decimal(100),
+                high=Decimal(120), low=Decimal(90), close=Decimal(100 + (h % 9)), volume=Decimal(5), source="test",
+            )
+            for h in range(400)
+        )
+
+    def detail(self, instrument, **params):
+        return self.client.get(reverse("dashboard:instrument_detail", args=[instrument.pk]), params)
+
+    def test_frame_has_local_time_and_indicators_from_first_candle(self):
+        """Ramka godzinowa ma czas lokalny ze strefą, a rozbieg w świecach daje SMA 50 od pierwszej świecy okresu."""
+        df = analysis.intraday_frame(self.crypto, timezone.now() - datetime.timedelta(days=7))
+        self.assertEqual(str(df.index.tz), "Europe/Warsaw")
+        self.assertEqual(len(df), 7 * 24)
+        self.assertFalse(pd.isna(df["sma_50"].iloc[0]))
+
+    def test_hourly_detail_shows_candles_and_keeps_interval_in_links(self):
+        """Widok godzinowy pokazuje wykresy ze świecami godzinowymi, a linki okresów zachowują interwał."""
+        response = self.detail(self.crypto, interval="1h", days=7)
+        self.assertTrue(response.context["hourly"])
+        self.assertIsNotNone(response.context["summary"].rsi)
+        self.assertContains(response, "<h2>Wolumen godzinowy</h2>", html=True)
+        self.assertContains(response, "z 14 godzin")
+        self.assertContains(response, "?days=30&amp;interval=1h&amp;chart=candles")
+        self.assertEqual(response.context["interval_urls"]["1d"], "?days=180&chart=candles&bb=1&vs=none")
+
+    def test_daily_period_is_not_accepted_for_hourly_view(self):
+        """Okres spoza listy okresów godzinowych daje okres domyślny."""
+        self.assertEqual(self.detail(self.crypto, interval="1h", days=180).context["days"], 14)
+
+    def test_hourly_detail_without_candles_shows_hint(self):
+        """Instrument bez świec godzinowych pokazuje polecenie collectora z interwałem 1h."""
+        self.assertContains(self.detail(self.stock, interval="1h"), "--interval 1h")
+
+    def test_hourly_export_has_time_column(self):
+        """Eksport godzinowy ma kolumnę czasu z godziną i interwał w nazwie pliku."""
+        url = reverse("dashboard:export_quotes", args=[self.crypto.pk])
+        response = self.client.get(url, {"interval": "1h", "days": 7})
+        header, first = response.content.decode("utf-8").lstrip("\ufeff").splitlines()[:2]
+        self.assertTrue(header.startswith("czas;otwarcie;"))
+        self.assertRegex(first, r"^\d{4}-\d{2}-\d{2} \d{2}:00;")
+        self.assertIn("BTCUSDT_1h_", response["Content-Disposition"])
+
+    def test_instrument_list_shows_hourly_count(self):
+        """Lista instrumentów pokazuje liczbę świec godzinowych obok notowań dziennych."""
+        response = self.client.get(reverse("dashboard:instrument_list"))
+        crypto = next(i for i in response.context["instruments"] if i.pk == self.crypto.pk)
+        self.assertEqual((crypto.count, crypto.hourly_count), (0, 400))

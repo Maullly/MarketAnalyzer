@@ -36,6 +36,8 @@
                     <th class="text">Waluta</th>
                     <th>Notowania</th>
                     <th>Ostatnie notowanie</th>
+                    <th>Notowania godzinowe</th>
+                    <th>Ostatnia świeca 1h</th>
                     <th>Ostatnio pobrano</th>
                     <th class="text">Status</th>
                     <th><span class="muted">Akcje</span></th>
@@ -54,6 +56,8 @@
                         <td class="text">{{ instrument.currency }}</td>
                         <td>{{ instrument.count }}</td>
                         <td>{{ instrument.last|date:"Y-m-d"|default:"–" }}</td>
+                        <td>{{ instrument.hourly_count }}</td>
+                        <td>{{ instrument.hourly_last|date:"Y-m-d H:i"|default:"–" }}</td>
                         <td>{{ instrument.fetched|date:"Y-m-d H:i"|default:"–" }}</td>
                         <td class="text">{% if instrument.is_active %}aktywny{% else %}ukryty{% endif %}</td>
                         <td>
@@ -63,7 +67,7 @@
                                     <button type="submit" class="button small secondary">{% if instrument.is_active %}Ukryj{% else %}Przywróć{% endif %}</button>
                                 </form>
                                 <form method="post" action="{% url 'dashboard:instrument_delete' instrument.pk %}" class="inline"
-                                      data-busy="Usuwanie…" data-confirm="Usunąć {{ instrument.symbol }} razem z notowaniami ({{ instrument.count }})? Tej operacji nie można cofnąć.">
+                                      data-busy="Usuwanie…" data-confirm="Usunąć {{ instrument.symbol }} razem z notowaniami (dzienne: {{ instrument.count }}, godzinowe: {{ instrument.hourly_count }})? Tej operacji nie można cofnąć.">
                                     {% csrf_token %}
                                     <button type="submit" class="button small danger">Usuń</button>
                                 </form>

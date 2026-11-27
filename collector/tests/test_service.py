@@ -3,12 +3,13 @@ from decimal import Decimal
 from unittest import mock
 
 from django.test import TestCase
-from market.models import Instrument, Quote
+from market.models import Instrument, IntradayQuote, Quote
 
 from collector import service
-from collector.providers import Bar, InstrumentInfo
+from collector.providers import Bar, InstrumentInfo, IntradayBar
 
 DAY = datetime.date(2026, 11, 24)
+HOUR = datetime.datetime(2026, 11, 24, 14, tzinfo=datetime.UTC)
 
 
 def bar(trade_date, close, high="110"):
@@ -31,6 +32,10 @@ class FakeProvider:
         self.requested_start = start
         return self.bars
 
+    def hourly_bars(self, symbol, start):
+        self.requested_start = start
+        return self.bars
+
 
 class CollectTests(TestCase):
     def setUp(self):
@@ -38,10 +43,10 @@ class CollectTests(TestCase):
             symbol="FAKEUSDT", name="Fake", instrument_type=Instrument.Type.CRYPTO, currency="USDT"
         )
 
-    def run_collect(self, bars, days=None):
+    def run_collect(self, bars, days=None, interval=service.DAILY):
         provider = FakeProvider(bars)
         with mock.patch.object(service, "provider_for", return_value=provider):
-            result = service.collect(self.instrument, days)
+            result = service.collect(self.instrument, days, interval)
         return provider, result
 
     def test_existing_day_is_overwritten(self):
@@ -61,6 +66,17 @@ class CollectTests(TestCase):
         self.run_collect([bar(DAY, "100")])
         provider, _ = self.run_collect([])
         self.assertEqual(provider.requested_start, DAY)
+
+
+    def test_hourly_bars_are_saved_and_next_run_starts_from_last_candle(self):
+        """Świece godzinowe trafiają do osobnej tabeli, a kolejne pobranie zaczyna od ostatniej zapisanej świecy."""
+        one = Decimal("1")
+        hourly = [IntradayBar(HOUR + datetime.timedelta(hours=h), one, one, one, one, one) for h in range(3)]
+        self.run_collect(hourly, interval=service.HOURLY)
+        provider, _ = self.run_collect([], interval=service.HOURLY)
+        self.assertEqual(IntradayQuote.objects.count(), 3)
+        self.assertEqual(Quote.objects.count(), 0)
+        self.assertEqual(provider.requested_start, HOUR + datetime.timedelta(hours=2))
 
 
 class AddInstrumentTests(TestCase):

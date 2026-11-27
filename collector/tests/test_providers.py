@@ -1,10 +1,11 @@
 import datetime
 from decimal import Decimal
-from unittest import TestCase
+from unittest import TestCase, mock
 
+from collector.providers import yahoo
 from collector.providers.base import Bar
-from collector.providers.binance import parse_klines
-from collector.providers.yahoo import parse_chart
+from collector.providers.binance import parse_hourly_klines, parse_klines
+from collector.providers.yahoo import YahooProvider, parse_chart, parse_hourly_chart
 
 # Fragment rzeczywistej odpowiedzi Binance dla BTCUSDT, świeca z 2026-11-24 (UTC).
 BINANCE_ROW = [
@@ -54,3 +55,47 @@ class BarConsistencyTests(TestCase):
         """Zamknięcie powyżej maksimum dnia oznacza notowanie niespójne."""
         bar = Bar(datetime.date(2026, 11, 24), Decimal(1), Decimal(2), Decimal(1), Decimal(3), Decimal(0))
         self.assertFalse(bar.is_consistent())
+
+
+# Skrócona odpowiedź Yahoo dla AAPL z interwałem 1h: świece 14:30 i 15:30 czasu nowojorskiego
+# oraz doklejony punkt zamknięcia sesji o 16:00, który nie jest świecą.
+YAHOO_HOURLY_RESULT = {
+    "meta": {"symbol": "AAPL", "exchangeTimezoneName": "America/New_York"},
+    "timestamp": [1795635000, 1795638600, 1795640400],
+    "indicators": {
+        "quote": [
+            {
+                "open": [230.0, 231.0, 231.5],
+                "high": [232.0, 232.0, 231.5],
+                "low": [229.0, 230.5, 231.5],
+                "close": [231.0, 231.5, 231.5],
+                "volume": [1000, 2000, 0],
+            }
+        ]
+    },
+}
+
+
+class HourlyParserTests(TestCase):
+    def test_binance_hourly_kline_keeps_hour_in_utc(self):
+        """Świeca godzinowa Binance ma początek z godziną w UTC."""
+        row = [BINANCE_ROW[0] + 3 * 3600 * 1000, *BINANCE_ROW[1:]]
+        (bar,) = parse_hourly_klines([row])
+        self.assertEqual(bar.timestamp, datetime.datetime(2026, 11, 24, 3, tzinfo=datetime.UTC))
+
+    def test_yahoo_point_off_hour_grid_is_skipped(self):
+        """Punkt z bieżącą ceną spoza siatki świec (16:00 przy świecach o 14:30 i 15:30) jest pomijany."""
+        bars = parse_hourly_chart(YAHOO_HOURLY_RESULT)
+        self.assertEqual([b.timestamp.strftime("%H:%M") for b in bars], ["19:30", "20:30"])
+        self.assertEqual(bars[0].timestamp.tzinfo, datetime.UTC)
+
+    def test_yahoo_hourly_start_is_limited_to_available_history(self):
+        """Zapytanie o świece godzinowe sprzed limitu Yahoo zaczyna się od najstarszej dostępnej chwili."""
+        old = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
+        response = {"chart": {"result": [YAHOO_HOURLY_RESULT]}}
+        with mock.patch.object(yahoo, "get_json", return_value=response) as get_json:
+            YahooProvider().hourly_bars("AAPL", old)
+        params = get_json.call_args.args[1]
+        oldest = datetime.datetime.now(datetime.UTC) - yahoo.HOURLY_HISTORY_LIMIT
+        self.assertEqual(params["interval"], "1h")
+        self.assertAlmostEqual(params["period1"], oldest.timestamp(), delta=60)

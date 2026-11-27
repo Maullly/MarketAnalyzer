@@ -1,20 +1,24 @@
 """Dostawca notowań akcji: endpoint wykresów Yahoo Finance (bez klucza, nieoficjalny)."""
 
+from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from .base import Bar, InstrumentInfo, ProviderError, get_json
+from .base import Bar, InstrumentInfo, IntradayBar, ProviderError, get_json
 
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 # Yahoo podaje ceny jako liczby zmiennoprzecinkowe z szumem w dalszych cyfrach, a cztery miejsca
 # wystarczają dla notowań akcji.
 PRICE_STEP = Decimal("0.0001")
 FIELDS = ("open", "high", "low", "close", "volume")
+# Yahoo odrzuca zapytania o świece godzinowe sprzed ponad 730 dni; dzień zapasu na różnicę zegarów.
+HOURLY_HISTORY_LIMIT = timedelta(days=729)
+HOUR_SECONDS = 3600
 
 
 class YahooProvider:
-    """Notowania dzienne akcji w zapisie Yahoo, np. AAPL, CDR.WA (GPW); dzień liczony w strefie giełdy."""
+    """Notowania dzienne i godzinowe akcji w zapisie Yahoo, np. AAPL, CDR.WA (GPW); dzień w strefie giełdy."""
 
     name = "yahoo"
 
@@ -35,37 +39,59 @@ class YahooProvider:
     def daily_bars(self, symbol: str, start: date) -> list[Bar]:
         # Dzień zapasu, bo sesja giełdy na wschód od Greenwich zaczyna się w UTC jeszcze poprzedniego dnia.
         period_start = datetime.combine(start - timedelta(days=1), time.min, tzinfo=UTC)
-        result = self._chart(
-            symbol, {"period1": int(period_start.timestamp()), "period2": int(datetime.now(UTC).timestamp())}
-        )
+        result = self._chart(symbol, self._period(period_start))
         return [bar for bar in parse_chart(result) if bar.trade_date >= start]
 
-    def _chart(self, symbol: str, params: dict) -> dict:
-        data = get_json(CHART_URL.format(symbol=symbol), {"interval": "1d", **params})
+    def hourly_bars(self, symbol: str, start: datetime) -> list[IntradayBar]:
+        start = max(start, datetime.now(UTC) - HOURLY_HISTORY_LIMIT)
+        result = self._chart(symbol, self._period(start), interval="1h")
+        return [bar for bar in parse_hourly_chart(result) if bar.timestamp >= start]
+
+    @staticmethod
+    def _period(start: datetime) -> dict:
+        return {"period1": int(start.timestamp()), "period2": int(datetime.now(UTC).timestamp())}
+
+    def _chart(self, symbol: str, params: dict, interval: str = "1d") -> dict:
+        data = get_json(CHART_URL.format(symbol=symbol), {"interval": interval, **params})
         chart = data.get("chart") or {}
         if chart.get("error") or not chart.get("result"):
             raise ProviderError(f"Yahoo nie zwrócił danych dla {symbol}: {chart.get('error')}")
         return chart["result"][0]
 
 
-def parse_chart(result: dict) -> list[Bar]:
-    """Zamienia wynik endpointu wykresów Yahoo na notowania, pomijając dni z brakującymi wartościami."""
-    tz = ZoneInfo(result["meta"]["exchangeTimezoneName"])
+def _rows(result: dict):
+    """Zwraca pary (znacznik czasu, wartości OHLCV) z wyniku Yahoo, pomijając świece z brakującymi wartościami."""
     quote = result["indicators"]["quote"][0]
-    bars = []
     for i, timestamp in enumerate(result.get("timestamp") or []):
         values = [quote[field][i] for field in FIELDS]
         if any(v is None for v in values):
             continue
         open_, high, low, close, volume = (Decimal(repr(v)) for v in values)
-        bars.append(
-            Bar(
-                trade_date=datetime.fromtimestamp(timestamp, tz=tz).date(),
-                open=open_.quantize(PRICE_STEP),
-                high=high.quantize(PRICE_STEP),
-                low=low.quantize(PRICE_STEP),
-                close=close.quantize(PRICE_STEP),
-                volume=volume,
-            )
-        )
-    return bars
+        yield timestamp, {
+            "open": open_.quantize(PRICE_STEP),
+            "high": high.quantize(PRICE_STEP),
+            "low": low.quantize(PRICE_STEP),
+            "close": close.quantize(PRICE_STEP),
+            "volume": volume,
+        }
+
+
+def parse_chart(result: dict) -> list[Bar]:
+    """Zamienia wynik endpointu wykresów Yahoo na notowania, pomijając dni z brakującymi wartościami."""
+    tz = ZoneInfo(result["meta"]["exchangeTimezoneName"])
+    return [Bar(trade_date=datetime.fromtimestamp(ts, tz=tz).date(), **values) for ts, values in _rows(result)]
+
+
+def parse_hourly_chart(result: dict) -> list[IntradayBar]:
+    """Zamienia świece godzinowe Yahoo na notowania w UTC; punkt spoza siatki pełnych świec jest pomijany."""
+    rows = list(_rows(result))
+    if not rows:
+        return []
+    # Yahoo dokleja na końcu punkt z bieżącą ceną (np. 9:43 albo 16:00 na zamknięciu sesji), który nie
+    # jest świecą godzinową. Świece sesji zaczynają się w tej samej minucie godziny, np. 9:30 w Nowym Jorku.
+    grid, _ = Counter(ts % HOUR_SECONDS for ts, _ in rows).most_common(1)[0]
+    return [
+        IntradayBar(timestamp=datetime.fromtimestamp(ts, tz=UTC), **values)
+        for ts, values in rows
+        if ts % HOUR_SECONDS == grid
+    ]
