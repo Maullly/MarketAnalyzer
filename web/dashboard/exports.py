@@ -52,9 +52,13 @@ def quotes_table(df: pd.DataFrame, hourly: bool = False) -> pd.DataFrame:
     table = df.assign(return_pct=df["return"] * 100)[list(QUOTE_COLUMNS)]
     table = table.round({"return_pct": 4, "sma_20": 8, "sma_50": 8, "bb_upper": 8, "bb_lower": 8, "rsi_14": 2,
                          "macd": 8, "macd_signal": 8, "macd_hist": 8})
+    table = table.rename(columns=QUOTE_COLUMNS)
+    if hourly:
+        # Przy zmianie czasu na zimowy godzina lokalna powtarza się, a czas UTC jednoznacznie odróżnia świece.
+        table.insert(0, "czas_utc", table.index.tz_convert("UTC").strftime("%Y-%m-%d %H:%M"))
     table.index = table.index.strftime("%Y-%m-%d %H:%M" if hourly else "%Y-%m-%d")
     table.index.name = "czas" if hourly else "data"
-    return table.rename(columns=QUOTE_COLUMNS)
+    return table
 
 
 def summary_table(rows: list[dict]) -> pd.DataFrame:

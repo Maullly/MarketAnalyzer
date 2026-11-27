@@ -51,7 +51,7 @@
                             {% if alert.is_triggered %}
                                 <span class="run-status warning">! wyzwolony {{ alert.triggered_at|date:"Y-m-d H:i" }}</span>
                             {% else %}
-                                <span class="muted">oczekuje</span>
+                                <span class="muted">{% if alert.instrument.is_active %}oczekuje{% else %}wstrzymany - instrument ukryty{% endif %}</span>
                             {% endif %}
                         </td>
                         <td>

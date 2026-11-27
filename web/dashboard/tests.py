@@ -372,6 +372,10 @@ class IndicatorTests(SimpleTestCase):
         self.assertAlmostEqual(lower.iloc[-1], 10.5 - spread)
         self.assertTrue(upper.iloc[:19].isna().all())
 
+    def test_rsi_of_constant_price_is_neutral(self):
+        """Brak jakichkolwiek zmian ceny daje RSI 50 (strefa neutralna), a nie 100."""
+        self.assertEqual(analysis.rsi(pd.Series([10.0] * 30)).iloc[-1], 50.0)
+
     def test_rsi_zone(self):
         """Strefa RSI: od 70 wykupienie, do 30 wyprzedanie, pomiędzy neutralna."""
         base = analysis.summarize(frame([100.0, 101.0]), 252)
@@ -572,8 +576,8 @@ class HourlyViewTests(TestCase):
         url = reverse("dashboard:export_quotes", args=[self.crypto.pk])
         response = self.client.get(url, {"interval": "1h", "days": 7})
         header, first = response.content.decode("utf-8").lstrip("\ufeff").splitlines()[:2]
-        self.assertTrue(header.startswith("czas;otwarcie;"))
-        self.assertRegex(first, r"^\d{4}-\d{2}-\d{2} \d{2}:00;")
+        self.assertTrue(header.startswith("czas;czas_utc;otwarcie;"))
+        self.assertRegex(first, r"^\d{4}-\d{2}-\d{2} \d{2}:00;\d{4}-\d{2}-\d{2} \d{2}:00;")
         self.assertIn("BTCUSDT_1h_", response["Content-Disposition"])
 
     def test_instrument_list_shows_hourly_count(self):
@@ -701,3 +705,46 @@ class PortfolioTests(TestCase):
         text = self.client.get(url, {"currency": "USD", "format": "standard"}).content.decode("utf-8")
         self.assertEqual(text.splitlines()[:2], ["data,wartosc,koszt_zakupu,wynik", "2026-11-23,110.0,100.0,10.0"])
         self.assertEqual(self.client.get(url, {"currency": "EUR"}).status_code, 404)
+
+
+class ReviewFixTests(TestCase):
+    def test_deleting_instrument_reports_positions_and_alerts(self):
+        """Potwierdzenie i komunikat usunięcia instrumentu wymieniają kasowane pozycje portfela i alerty."""
+        instrument = Instrument.objects.create(symbol="AAA", name="AAA", instrument_type="stock", currency="USD")
+        Position.objects.create(instrument=instrument, quantity=1, price=10, bought_on=datetime.date(2026, 11, 2))
+        Alert.objects.create(instrument=instrument, condition="price_above", threshold=20)
+        listing = self.client.get(reverse("dashboard:instrument_list"))
+        self.assertContains(listing, "pozycjami portfela (1) i alertami (1)")
+        response = self.client.post(reverse("dashboard:instrument_delete", args=[instrument.pk]), follow=True)
+        self.assertContains(response, "pozycje portfela: 1, alerty: 1")
+
+    def test_hiding_instrument_keeps_colors_of_others(self):
+        """Ukrycie instrumentu nie zmienia kolorów pozostałych."""
+        first, second = (
+            Instrument.objects.create(symbol=s, name=s, instrument_type="stock", currency="USD") for s in ("A", "B")
+        )
+        Instrument.objects.filter(pk=first.pk).update(is_active=False)
+        from .views import _instrument_colors
+        self.assertEqual(_instrument_colors()[second.pk], charts.SERIES_COLORS[1])
+
+    def test_non_ascii_digit_in_selection_is_ignored(self):
+        """Cyfra spoza ASCII w parametrze wyboru instrumentów jest pomijana zamiast dawać błąd 500."""
+        response = self.client.get(reverse("dashboard:index"), {"select": "1", "instrument": "²"})
+        self.assertContains(response, "Nie wybrano żadnego instrumentu")
+
+    def test_timeout_finishes_running_fetch_run(self):
+        """Przekroczenie limitu czasu przez collector kończy jego przebieg w historii jako błąd."""
+        import subprocess
+
+        from . import collector_runner
+
+        def hang(*args, **kwargs):
+            FetchRun.objects.create(trigger=FetchRun.Trigger.WEB)
+            raise subprocess.TimeoutExpired("collector", 180)
+
+        with mock.patch.object(collector_runner.subprocess, "run", side_effect=hang):
+            result = collector_runner.run_collector("fetch")
+        self.assertFalse(result.ok)
+        run = FetchRun.objects.get()
+        self.assertEqual(run.status, FetchRun.Status.ERROR)
+        self.assertIn("nie zakończył pracy", run.errors)

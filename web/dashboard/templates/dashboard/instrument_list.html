@@ -67,7 +67,7 @@
                                     <button type="submit" class="button small secondary">{% if instrument.is_active %}Ukryj{% else %}Przywróć{% endif %}</button>
                                 </form>
                                 <form method="post" action="{% url 'dashboard:instrument_delete' instrument.pk %}" class="inline"
-                                      data-busy="Usuwanie…" data-confirm="Usunąć {{ instrument.symbol }} razem z notowaniami (dzienne: {{ instrument.count }}, godzinowe: {{ instrument.hourly_count }})? Tej operacji nie można cofnąć.">
+                                      data-busy="Usuwanie…" data-confirm="Usunąć {{ instrument.symbol }} razem z notowaniami (dzienne: {{ instrument.count }}, godzinowe: {{ instrument.hourly_count }}){% if instrument.positions_count %}, pozycjami portfela ({{ instrument.positions_count }}){% endif %}{% if instrument.alerts_count %} i alertami ({{ instrument.alerts_count }}){% endif %}? Tej operacji nie można cofnąć. Żeby zachować dane, użyj „Ukryj”.">
                                     {% csrf_token %}
                                     <button type="submit" class="button small danger">Usuń</button>
                                 </form>

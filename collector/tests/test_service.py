@@ -6,7 +6,7 @@ from django.test import TestCase
 from market.models import Instrument, IntradayQuote, Quote
 
 from collector import service
-from collector.providers import Bar, InstrumentInfo, IntradayBar
+from collector.providers import Bar, InstrumentInfo, IntradayBar, ProviderError
 
 DAY = datetime.date(2026, 11, 24)
 HOUR = datetime.datetime(2026, 11, 24, 14, tzinfo=datetime.UTC)
@@ -77,6 +77,25 @@ class CollectTests(TestCase):
         self.assertEqual(IntradayQuote.objects.count(), 3)
         self.assertEqual(Quote.objects.count(), 0)
         self.assertEqual(provider.requested_start, HOUR + datetime.timedelta(hours=2))
+
+
+    def test_split_refetches_whole_history(self):
+        """Ponownie pobrany ostatni dzień w innej skali (split) powoduje pobranie historii od najstarszego notowania."""
+        self.run_collect([bar(DAY - datetime.timedelta(days=5), "100"), bar(DAY, "100")])
+        provider = FakeProvider([bar(DAY, "10", high="11")])
+        starts = []
+        provider.daily_bars = lambda symbol, start: starts.append(start) or provider.bars
+        with mock.patch.object(service, "provider_for", return_value=provider):
+            service.collect(self.instrument)
+        self.assertEqual(starts, [DAY, DAY - datetime.timedelta(days=5)])
+
+    def test_unexpected_response_format_is_provider_error(self):
+        """Błąd formatu odpowiedzi dostawcy zamienia się w błąd dostawcy, który nie przerywa innych instrumentów."""
+        provider = FakeProvider([])
+        provider.daily_bars = mock.Mock(side_effect=KeyError("meta"))
+        with mock.patch.object(service, "provider_for", return_value=provider):
+            with self.assertRaises(ProviderError):
+                service.collect(self.instrument)
 
 
 class AddInstrumentTests(TestCase):

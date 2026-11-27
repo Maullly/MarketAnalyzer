@@ -83,11 +83,14 @@ _session.headers["User-Agent"] = USER_AGENT
 
 
 def get_json(url: str, params: dict | None = None):
-    """Wykonuje zapytanie GET i zwraca zdekodowany JSON; rzuca `ProviderError` przy błędzie sieci lub HTTP."""
+    """Wykonuje zapytanie GET i zwraca zdekodowany JSON; rzuca `ProviderError` przy błędzie sieci, HTTP lub formatu."""
     try:
         response = _session.get(url, params=params, timeout=TIMEOUT_SECONDS)
     except requests.RequestException as exc:
         raise ProviderError(f"Błąd połączenia z {url}: {exc}") from exc
     if not response.ok:
         raise ProviderError(f"HTTP {response.status_code} z {url}: {response.text[:200]}")
-    return response.json()
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise ProviderError(f"Odpowiedź z {url} nie jest w formacie JSON: {response.text[:200]}") from exc

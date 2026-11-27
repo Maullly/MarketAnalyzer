@@ -3,12 +3,13 @@
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 from django.db.models import Max
 from django.utils import timezone
 from market.models import Alert, Instrument, IntradayQuote, Quote, format_number
 
-from .providers import PROVIDERS, Provider
+from .providers import PROVIDERS, Provider, ProviderError
 
 DAILY, HOURLY = "1d", "1h"
 INTERVALS = (DAILY, HOURLY)
@@ -17,6 +18,9 @@ DEFAULT_HISTORY_DAYS = 365
 # wykresu godzinowego razem z rozbiegiem wskaźników.
 DEFAULT_HOURLY_HISTORY_DAYS = 60
 QUOTE_FIELDS = ["open", "high", "low", "close", "volume", "source", "fetched_at"]
+# Zmiana ceny tego samego notowania o ponad połowę w górę albo w dół oznacza przeliczenie historii (split),
+# a nie domknięcie sesji.
+SPLIT_RATIO = Decimal("1.5")
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +76,22 @@ def resolve_hourly_start(instrument: Instrument, days: int | None) -> datetime:
     return last or now - timedelta(days=DEFAULT_HOURLY_HISTORY_DAYS)
 
 
+def _fetch_bars(fetch, symbol: str, start):
+    """Wywołuje pobranie notowań; nieoczekiwany format odpowiedzi zamienia na `ProviderError`."""
+    try:
+        return fetch(symbol, start)
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ProviderError(f"Nieoczekiwany format odpowiedzi dla {symbol}: {exc!r}") from exc
+
+
+def _rescaled(stored, time_field: str, bar) -> bool:
+    """Czy ponownie pobrane notowanie różni się od zapisanego o rząd wielkości właściwy dla splitu."""
+    saved = stored.filter(**{time_field: getattr(bar, time_field)}).values_list("close", flat=True).first()
+    if not saved or not bar.close:
+        return False
+    return not 1 / SPLIT_RATIO <= bar.close / saved <= SPLIT_RATIO
+
+
 def collect(instrument: Instrument, days: int | None = None, interval: str = DAILY) -> CollectResult:
     """Pobiera notowania instrumentu w interwale `1d` albo `1h` i zapisuje je.
 
@@ -80,14 +100,21 @@ def collect(instrument: Instrument, days: int | None = None, interval: str = DAI
     provider = provider_for(instrument.instrument_type)
     if interval == HOURLY:
         start = resolve_hourly_start(instrument, days)
-        bars = provider.hourly_bars(instrument.symbol, start)
-        model, time_field = IntradayQuote, "timestamp"
+        fetch, model, time_field = provider.hourly_bars, IntradayQuote, "timestamp"
     elif interval == DAILY:
         start = resolve_start(instrument, days)
-        bars = provider.daily_bars(instrument.symbol, start)
-        model, time_field = Quote, "trade_date"
+        fetch, model, time_field = provider.daily_bars, Quote, "trade_date"
     else:
         raise ValueError(f"Nieobsługiwany interwał {interval!r}")
+    bars = _fetch_bars(fetch, instrument.symbol, start)
+
+    stored = model.objects.filter(instrument=instrument)
+    if days is None and bars and _rescaled(stored, time_field, bars[0]):
+        # Dostawca przeliczył ceny historyczne (np. split akcji), więc zapisana historia ma już inną skalę.
+        start = min(stored.values_list(time_field, flat=True))
+        log.warning("%s %s: ceny zmieniły skalę (np. split), pobieram ponownie historię od %s",
+                    instrument.symbol, interval, start)
+        bars = _fetch_bars(fetch, instrument.symbol, start)
 
     valid = [bar for bar in bars if bar.is_consistent()]
     for bar in bars:

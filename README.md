@@ -76,7 +76,7 @@ Etap 1 - szkielet projektu:
 - Przyciski pobierania i dodawania uruchamiają collector jako osobny proces (`python -m collector ...`),
   więc collector pozostaje samodzielnym programem - strona WWW wywołuje go tak jak harmonogram zadań.
 - Eksport do CSV: na stronie instrumentu notowania z wybranego okresu i interwału (OHLCV, stopa zwrotu
-  i wskaźniki; dla świec godzinowych kolumna `czas` z godziną), na przeglądzie tabela statystyk wybranych instrumentów. Dwa warianty pliku:
+  i wskaźniki; dla świec godzinowych kolumna `czas` z godziną polską i `czas_utc`, jednoznaczna przy zmianie czasu), na przeglądzie tabela statystyk wybranych instrumentów. Dwa warianty pliku:
   **Excel** (średnik, przecinek dziesiętny, UTF-8 z BOM - otwiera się dwuklikiem w polskim Excelu)
   i **standardowy** (przecinek, kropka dziesiętna - do Pandas, R itp.).
 - Alerty: warunek „cena co najmniej / co najwyżej” (ostatnie zamknięcie - najnowsza świeca godzinowa, a bez niej
@@ -96,7 +96,7 @@ Statystyki (`web/dashboard/analysis.py`):
   dla świec godzinowych mnożnik to √(mediana świec na dzień × 252 albo 365),
 - **maksymalne obsunięcie** - największy spadek ceny od wcześniejszego szczytu w okresie,
 - **RSI 14** - wskaźnik siły względnej metodą Wildera (wygładzanie wykładnicze z wagą 1/14);
-  od 70 strefa wykupienia, do 30 wyprzedania,
+  od 70 strefa wykupienia, do 30 wyprzedania; bez żadnych zmian ceny w okresie wskaźnika RSI wynosi 50,
 - **wstęgi Bollingera (20, 2σ)** - SMA 20 plus/minus dwa odchylenia standardowe (populacji) z 20 dni;
   wskaźniki liczone są z 150-dniowym zapasem historii przed okresem (dla świec godzinowych 150 świec),
   żeby zgadzały się z wartościami liczonymi na pełnej historii,
@@ -138,6 +138,10 @@ python -m collector list                          # instrumenty i liczba notowa�
 
 - Pierwsze pobranie obejmuje rok wstecz, kolejne zaczynają od ostatniego zapisanego dnia.
   Ten dzień jest pobierany ponownie, bo mógł zostać zapisany w trakcie sesji.
+- Jeśli ponownie pobrany dzień (albo świeca) ma cenę różną od zapisanej o ponad połowę, dostawca przeliczył
+  historię (np. po splicie akcji) - collector pobiera wtedy od nowa całą zapisaną historię instrumentu.
+- Odpowiedź dostawcy w nieoczekiwanym formacie (np. strona HTML zamiast JSON) jest błędem tego instrumentu
+  i nie przerywa pobierania pozostałych.
 - Świece godzinowe: pierwsze pobranie obejmuje 60 dni, kolejne zaczynają od ostatniej zapisanej świecy.
   Yahoo udostępnia świece godzinowe najwyżej z 730 ostatnich dni. Akcje z USA mają świece od 9:30 czasu
   nowojorskiego (ostatnia sesji trwa pół godziny). Punkt z bieżącą ceną, który Yahoo dokleja na końcu

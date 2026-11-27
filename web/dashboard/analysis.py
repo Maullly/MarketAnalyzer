@@ -113,8 +113,10 @@ def rsi(close: pd.Series, period: int = RSI_PERIOD) -> pd.Series:
     avg_gain = delta.clip(lower=0).ewm(**smoothing).mean()
     avg_loss = (-delta.clip(upper=0)).ewm(**smoothing).mean()
     result = 100 - 100 / (1 + avg_gain / avg_loss)
-    # Same wzrosty dają dzielenie przez zero strat - RSI wynosi wtedy z definicji 100.
-    return result.where(avg_loss != 0, 100.0).where(avg_gain.notna())
+    # Same wzrosty dają dzielenie przez zero strat - RSI wynosi wtedy z definicji 100, a brak jakichkolwiek
+    # zmian ceny to stan neutralny (50), a nie wykupienie.
+    result = result.where(avg_loss != 0, 100.0).where((avg_gain != 0) | (avg_loss != 0), 50.0)
+    return result.where(avg_gain.notna())
 
 
 def bollinger_bands(close: pd.Series, window: int = BOLLINGER_WINDOW, width: float = BOLLINGER_WIDTH):

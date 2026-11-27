@@ -68,9 +68,9 @@ def _time_axis(instrument: Instrument, index, interval: str, skip_weekends: bool
 
 
 def _instrument_colors() -> dict[int, str]:
-    # Kolor według kolejności dodania aktywnego instrumentu, żeby nie zmieniał się przy wyborze na przeglądzie
-    # ani po dodaniu kolejnych; paleta ma 8 odcieni, dalsze instrumenty są tylko w tabeli.
-    ids = Instrument.objects.filter(is_active=True).order_by("pk").values_list("pk", flat=True)
+    # Kolor według kolejności dodania instrumentu (także ukrytego), żeby nie zmieniał się przy wyborze, ukryciu
+    # ani dodaniu kolejnych; paleta ma 8 odcieni, dalsze instrumenty są tylko w tabeli.
+    ids = Instrument.objects.order_by("pk").values_list("pk", flat=True)
     return {pk: charts.SERIES_COLORS[i] for i, pk in enumerate(ids[: len(charts.SERIES_COLORS)])}
 
 
@@ -78,8 +78,10 @@ def _selected_ids(request, active: list[Instrument]) -> set[int]:
     """Zwraca identyfikatory instrumentów wybranych na przeglądzie; wybór pamięta sesja, domyślnie wszystkie."""
     active_ids = {i.pk for i in active}
     if "select" in request.GET:
-        chosen = {int(pk) for pk in request.GET.getlist("instrument") if pk.isdigit()}
+        chosen = {int(pk) for pk in request.GET.getlist("instrument") if pk.isdecimal()}
         request.session[SELECTION_SESSION_KEY] = sorted(chosen)
+        if not chosen & active_ids:
+            messages.warning(request, "Nie wybrano żadnego instrumentu - pokazuję wszystkie.")
     else:
         chosen = set(request.session.get(SELECTION_SESSION_KEY, []))
     return (chosen & active_ids) or active_ids
@@ -226,18 +228,26 @@ def instrument_detail(request, pk: int):
     return render(request, "dashboard/instrument_detail.html", context)
 
 
+def _related_count(model) -> Coalesce:
+    """Zwraca podzapytanie z liczbą wierszy `model` należących do instrumentu (do adnotacji listy instrumentów)."""
+    rows = model.objects.filter(instrument=OuterRef("pk")).order_by().values("instrument")
+    return Coalesce(Subquery(rows.annotate(n=Count("pk")).values("n")), 0)
+
+
 def instrument_list(request):
     """Zwraca listę wszystkich instrumentów z liczbą notowań oraz formularz dodania nowego."""
     colors = _instrument_colors()
-    # Notowania godzinowe przez podzapytania: drugie złączenie w tym samym zapytaniu mnożyłoby liczby notowań.
+    # Pozostałe tabele przez podzapytania: kolejne złączenie w tym samym zapytaniu mnożyłoby liczby notowań.
     intraday = IntradayQuote.objects.filter(instrument=OuterRef("pk")).order_by().values("instrument")
     instruments = list(
         Instrument.objects.annotate(
             count=Count("quotes"),
             last=Max("quotes__trade_date"),
             fetched=Max("quotes__fetched_at"),
-            hourly_count=Coalesce(Subquery(intraday.annotate(n=Count("pk")).values("n")), 0),
+            hourly_count=_related_count(IntradayQuote),
             hourly_last=Subquery(intraday.annotate(last=Max("timestamp")).values("last")),
+            positions_count=_related_count(Position),
+            alerts_count=_related_count(Alert),
         ).order_by("-is_active", "symbol")
     )
     for instrument in instruments:
@@ -281,11 +291,15 @@ def instrument_toggle(request, pk: int):
 
 @require_POST
 def instrument_delete(request, pk: int):
-    """Usuwa instrument razem ze wszystkimi jego notowaniami (dziennymi i godzinowymi)."""
+    """Usuwa instrument razem z notowaniami (dziennymi i godzinowymi), pozycjami portfela i alertami."""
     instrument = get_object_or_404(Instrument, pk=pk)
     count = instrument.quotes.count() + instrument.intraday_quotes.count()
+    positions, alerts = instrument.positions.count(), instrument.alerts.count()
     instrument.delete()
-    messages.success(request, f"Usunięto {instrument.symbol} oraz notowania w liczbie {count}.")
+    extra = "".join(
+        f", {label}: {n}" for label, n in (("pozycje portfela", positions), ("alerty", alerts)) if n
+    )
+    messages.success(request, f"Usunięto {instrument.symbol} oraz notowania w liczbie {count}{extra}.")
     return redirect("dashboard:instrument_list")
 
 
