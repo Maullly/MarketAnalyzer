@@ -444,6 +444,18 @@ def _portfolio_parts() -> list[analysis.CurrencyPortfolio]:
     return analysis.portfolio(list(Position.objects.select_related("instrument")))
 
 
+def _position_initial(instrument_pk: str) -> dict:
+    """Zwraca wartości startowe formularza zakupu: dzisiejsza data, a dla wskazanego instrumentu jego ostatnia cena."""
+    initial = {"bought_on": timezone.localdate()}
+    if not instrument_pk.isdecimal():
+        return initial
+    instrument = Instrument.objects.filter(pk=instrument_pk, is_active=True).first()
+    if instrument:
+        latest = instrument.latest_close()
+        initial |= {"instrument": instrument.pk, "price": latest.value.normalize() if latest else None}
+    return initial
+
+
 def portfolio(request):
     """Zwraca portfel: dla każdej waluty sumy, zsumowane pozycje i wykres wartości, oraz listę zakupów."""
     colors = _instrument_colors()
@@ -462,7 +474,7 @@ def portfolio(request):
     context = {
         "parts": parts,
         "positions": Position.objects.select_related("instrument").order_by("-bought_on", "-pk"),
-        "form": PositionForm(initial={"instrument": request.GET.get("instrument"), "bought_on": timezone.localdate()}),
+        "form": PositionForm(initial=_position_initial(request.GET.get("instrument", ""))),
     }
     if parts:
         context["plotly_js_url"] = charts.PLOTLY_JS_URL

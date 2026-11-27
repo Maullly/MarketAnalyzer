@@ -703,6 +703,15 @@ class PortfolioTests(TestCase):
         self.assertContains(response, '"name":"Koszt zakupu"')
         self.assertContains(response, "<td>0,5</td>", html=True)
 
+    def test_instrument_page_links_to_prefilled_purchase(self):
+        """Link „Dodaj do portfela” ze strony instrumentu wybiera instrument i podpowiada ostatnią cenę."""
+        detail = self.client.get(reverse("dashboard:instrument_detail", args=[self.aaa.pk]))
+        self.assertContains(detail, f"/portfolio/?instrument={self.aaa.pk}")
+        form = self.client.get(reverse("dashboard:portfolio"), {"instrument": self.aaa.pk}).context["form"]
+        self.assertEqual((form["instrument"].value(), form["price"].value()), (self.aaa.pk, Decimal(120)))
+        invalid = self.client.get(reverse("dashboard:portfolio"), {"instrument": "x"}).context["form"]
+        self.assertIsNone(invalid["price"].value())
+
     def test_purchase_from_the_future_is_rejected(self):
         """Zakup z datą z przyszłości albo z ilością zero jest odrzucany z komunikatem."""
         response = self.client.post(reverse("dashboard:position_add"), {
