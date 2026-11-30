@@ -5,7 +5,10 @@
 <div class="toolbar">
     <div>
         <h1>Przegląd rynku</h1>
-        <p class="subtitle">Dzienne notowania z ostatnich {{ days }} dni.</p>
+        <p class="subtitle">
+            Dzienne notowania z ostatnich {{ days }} dni.
+            {% if display_currency %}Ceny i zmiany w {{ display_currency }}, przeliczone średnim kursem NBP z dnia notowania.{% endif %}
+        </p>
     </div>
     {% if shown or hidden_from_view %}
         <form method="post" action="{% url 'dashboard:fetch_quotes' %}" data-busy="Pobieranie…">
@@ -132,7 +135,7 @@
                             <span class="muted">{{ row.instrument.symbol }}</span>
                             <div class="fullname">{{ row.instrument.name }}</div>
                         </td>
-                        <td>{{ row.summary.last_close|price }} {{ row.instrument.currency }}</td>
+                        <td>{{ row.summary.last_close|price }} {{ row.currency }}</td>
                         <td>{{ row.summary.change_1d_pct|signed_pct }}</td>
                         <td>{{ row.summary.period_return_pct|signed_pct }}</td>
                         <td>{% if row.summary.volatility_pct is not None %}{{ row.summary.volatility_pct|floatformat:1 }}%{% else %}–{% endif %}</td>

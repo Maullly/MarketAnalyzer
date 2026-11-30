@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 from django.utils import timezone
-from market.models import Instrument, IntradayQuote, Position, Quote
+from market.models import BASE_CURRENCY, ExchangeRate, Instrument, IntradayQuote, Position, Quote, rate_currency
 
 SMA_WINDOWS = (20, 50)
 RSI_PERIOD = 14
@@ -23,6 +23,9 @@ WARMUP_DAYS = 150
 # Ten sam rozbieg dla świec godzinowych liczony w świecach, bo ich liczba na dzień zależy od rynku.
 WARMUP_BARS = 150
 OHLCV = ["open", "high", "low", "close", "volume"]
+PRICES = ["open", "high", "low", "close"]
+# Zapas przed pierwszym potrzebnym dniem, żeby był kurs z poprzedniej tabeli NBP także po długim weekendzie.
+RATE_LOOKBACK_DAYS = 14
 
 
 @dataclass(frozen=True)
@@ -55,8 +58,11 @@ class Summary:
         return "neutralna"
 
 
-def quotes_frame(instrument: Instrument, start: date) -> pd.DataFrame:
-    """Zwraca notowania od `start` z OHLCV, stopą zwrotu, SMA, RSI, wstęgami Bollingera i MACD; indeks to data."""
+def quotes_frame(instrument: Instrument, start: date, currency: str | None = None) -> pd.DataFrame:
+    """Zwraca notowania od `start` z OHLCV, stopą zwrotu, SMA, RSI, wstęgami Bollingera i MACD; indeks to data.
+
+    Ceny są przeliczone na `currency`, gdy ją podano i są kursy; waluta cen jest w `df.attrs["currency"]`.
+    """
     rows = (
         Quote.objects.filter(instrument=instrument, trade_date__gte=start - timedelta(days=WARMUP_DAYS))
         .order_by("trade_date")
@@ -66,11 +72,12 @@ def quotes_frame(instrument: Instrument, start: date) -> pd.DataFrame:
     if df.empty:
         return df
     df = df.set_index(pd.to_datetime(df.pop("trade_date"))).astype(float)
-    return with_indicators(df)[lambda d: d.index >= pd.Timestamp(start)]
+    df, label = in_currency(df, instrument.currency, currency)
+    return _labelled(with_indicators(df)[lambda d: d.index >= pd.Timestamp(start)], label)
 
 
-def intraday_frame(instrument: Instrument, start: datetime) -> pd.DataFrame:
-    """Zwraca świece godzinowe od `start` z kolumnami jak w `quotes_frame`; indeks to czas lokalny ze strefą."""
+def intraday_frame(instrument: Instrument, start: datetime, currency: str | None = None) -> pd.DataFrame:
+    """Zwraca świece godzinowe od `start` z kolumnami i walutą jak w `quotes_frame`; indeks to czas lokalny ze strefą."""
     quotes = IntradayQuote.objects.filter(instrument=instrument)
     warmup = quotes.filter(timestamp__lt=start).order_by("-timestamp").values_list("timestamp", flat=True)
     first = next(iter(warmup[WARMUP_BARS - 1:WARMUP_BARS]), None) or warmup.last() or start
@@ -81,7 +88,64 @@ def intraday_frame(instrument: Instrument, start: datetime) -> pd.DataFrame:
     # Indeks ze strefą, a nie sam czas lokalny, żeby godzina powtórzona przy zmianie czasu nie dała duplikatów.
     index = pd.to_datetime(df.pop("timestamp"), utc=True).dt.tz_convert(timezone.get_current_timezone_name())
     df = df.set_index(pd.DatetimeIndex(index)).astype(float)
-    return with_indicators(df)[lambda d: d.index >= pd.Timestamp(start)]
+    df, label = in_currency(df, instrument.currency, currency)
+    return _labelled(with_indicators(df)[lambda d: d.index >= pd.Timestamp(start)], label)
+
+
+def _labelled(df: pd.DataFrame, currency: str) -> pd.DataFrame:
+    df.attrs["currency"] = currency
+    return df
+
+
+def fx_factors(source: str, target: str, start: date) -> pd.Series | None:
+    """Zwraca mnożniki przeliczenia cen z `source` na `target` dla każdego dnia od `start` do dziś.
+
+    Dzień bez tabeli NBP ma kurs z ostatniej wcześniejszej tabeli; None, gdy brak kursów którejś waluty.
+    """
+    days = pd.date_range(start, max(start, timezone.localdate()), freq="D")
+    if rate_currency(source) == rate_currency(target):
+        return pd.Series(1.0, index=days)
+    source_pln, target_pln = _pln_rates(source, days), _pln_rates(target, days)
+    if source_pln is None or target_pln is None:
+        return None
+    return source_pln / target_pln
+
+
+def _pln_rates(currency: str, days: pd.DatetimeIndex) -> pd.Series | None:
+    code = rate_currency(currency)
+    if code == BASE_CURRENCY:
+        return pd.Series(1.0, index=days)
+    rows = ExchangeRate.objects.filter(
+        currency=code, rate_date__gte=days[0].date() - timedelta(days=RATE_LOOKBACK_DAYS), rate_date__lte=days[-1].date()
+    ).order_by("rate_date").values_list("rate_date", "rate_pln")
+    if not rows:
+        return None
+    rates = pd.Series({pd.Timestamp(day): float(rate) for day, rate in rows})
+    # Dni przed pierwszym zapisanym kursem dostają najbliższy późniejszy, żeby rozbieg wskaźników miał ceny.
+    return rates.reindex(rates.index.union(days)).ffill().bfill().reindex(days)
+
+
+def factor_on(factors: pd.Series, day: date) -> float:
+    """Zwraca mnożnik z dnia `day` serii z `fx_factors`; dzień spoza serii dostaje jej najbliższy kraniec."""
+    moment = pd.Timestamp(day)
+    return float(factors.iloc[0] if moment < factors.index[0] else factors.asof(moment))
+
+
+def in_currency(df: pd.DataFrame, source: str, target: str | None) -> tuple[pd.DataFrame, str]:
+    """Zwraca notowania z cenami przeliczonymi kursem z dnia świecy oraz ich walutę.
+
+    Bez `target` albo bez kursów zwraca notowania bez zmian z walutą `source`; wolumenu nie przelicza.
+    """
+    if not target or target == source or df.empty:
+        return df, source
+    days = df.index.normalize()
+    if days.tz is not None:
+        days = days.tz_localize(None)
+    factors = fx_factors(source, target, days[0].date())
+    if factors is None:
+        return df, source
+    df[PRICES] = df[PRICES].mul(factors.reindex(days, method="ffill").to_numpy(), axis=0)
+    return df, target
 
 
 def with_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -288,18 +352,36 @@ class CurrencyPortfolio:
         return holding.value / self.value * 100 if self.value else 0.0
 
 
-def portfolio(positions: list[Position]) -> list[CurrencyPortfolio]:
-    """Grupuje pozycje według waluty notowań (bez przeliczania walut), waluty w kolejności alfabetycznej."""
+def portfolio(positions: list[Position], currency: str | None = None) -> list[CurrencyPortfolio]:
+    """Grupuje pozycje według waluty, waluty w kolejności alfabetycznej.
+
+    Z `currency` pozycje z dostępnymi kursami tworzą jedną część w tej walucie: koszt po kursie z dnia zakupu,
+    wartość po kursie z dnia wyceny. Pozycje bez kursów zostają w częściach w walucie notowań.
+    """
+    factors: dict[int, pd.Series] = {}
     by_currency: dict[str, list[Position]] = {}
     for position in positions:
-        by_currency.setdefault(position.instrument.currency, []).append(position)
+        instrument = position.instrument
+        if currency and instrument.pk not in factors:
+            start = min(p.bought_on for p in positions) - timedelta(days=RATE_LOOKBACK_DAYS)
+            found = fx_factors(instrument.currency, currency, start)
+            if found is not None:
+                factors[instrument.pk] = found
+        part = currency if instrument.pk in factors else instrument.currency
+        by_currency.setdefault(part, []).append(position)
     return [
-        CurrencyPortfolio(currency, _holdings(group), portfolio_history(group))
-        for currency, group in sorted(by_currency.items())
+        CurrencyPortfolio(part, _holdings(group, factors), portfolio_history(group, factors))
+        for part, group in sorted(by_currency.items())
     ]
 
 
-def _holdings(positions: list[Position]) -> list[Holding]:
+def _converted(amount: float, factors: dict[int, pd.Series], instrument_id: int, day: date) -> float:
+    series = factors.get(instrument_id)
+    return amount if series is None else amount * factor_on(series, day)
+
+
+def _holdings(positions: list[Position], factors: dict[int, pd.Series] | None = None) -> list[Holding]:
+    factors = factors or {}
     by_instrument: dict[int, list[Position]] = {}
     for position in positions:
         by_instrument.setdefault(position.instrument_id, []).append(position)
@@ -310,15 +392,19 @@ def _holdings(positions: list[Position]) -> list[Holding]:
         result.append(Holding(
             instrument=instrument,
             quantity=float(sum(p.quantity for p in group)),
-            cost=float(sum(p.cost for p in group)),
-            price=float(latest.value) if latest else None,
+            cost=sum(_converted(float(p.cost), factors, instrument.pk, p.bought_on) for p in group),
+            price=_converted(float(latest.value), factors, instrument.pk, timezone.localdate()) if latest else None,
             price_at=latest.at if latest else None,
         ))
     return sorted(result, key=lambda h: -h.value)
 
 
-def portfolio_history(positions: list[Position]) -> pd.DataFrame:
-    """Zwraca dzienną wartość i koszt pozycji od pierwszego zakupu; indeks to dni notowań dowolnej z nich."""
+def portfolio_history(positions: list[Position], factors: dict[int, pd.Series] | None = None) -> pd.DataFrame:
+    """Zwraca dzienną wartość i koszt pozycji od pierwszego zakupu; indeks to dni notowań dowolnej z nich.
+
+    Instrumenty z mnożnikami w `factors` (z `fx_factors`) są przeliczone kursem z każdego dnia.
+    """
+    factors = factors or {}
     start = min(p.bought_on for p in positions)
     # Zapas przed pierwszym zakupem, żeby zakup w dzień bez sesji miał cenę z poprzedniego notowania.
     rows = Quote.objects.filter(
@@ -341,6 +427,8 @@ def portfolio_history(positions: list[Position]) -> pd.DataFrame:
         price = closes.get(p.instrument_id, pd.Series(float("nan"), index=days)).reindex(days)
         # Przed pierwszym notowaniem instrumentu pozycja wyceniana jest po cenie zakupu.
         price = price.fillna(float(p.price))
+        if p.instrument_id in factors:
+            price = price * factors[p.instrument_id].reindex(days, method="ffill").to_numpy()
         value += (price * float(p.quantity)).where(held, 0.0)
-        cost += pd.Series(float(p.cost), index=days).where(held, 0.0)
+        cost += pd.Series(_converted(float(p.cost), factors, p.instrument_id, p.bought_on), index=days).where(held, 0.0)
     return pd.DataFrame({"value": value, "cost": cost})

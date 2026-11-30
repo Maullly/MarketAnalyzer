@@ -12,10 +12,13 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
-from market.models import Alert, FetchRun, Instrument, IntradayQuote, Position, format_number, format_pl
+from market.models import (
+    DISPLAY_CURRENCIES, Alert, FetchRun, Instrument, IntradayQuote, Position, format_number, format_pl,
+)
 
 from . import analysis, charts, exports
 from .collector_runner import RunResult, run_collector, search_instruments
+from .context_processors import CURRENCY_SESSION_KEY, display_currency
 from .forms import AddInstrumentForm, AlertForm, PositionForm
 from .schedule_status import schedule_enabled
 from .templatetags.market_format import quote_time
@@ -58,11 +61,11 @@ def _period(request, interval: str = DAILY) -> int:
     return days if days in periods else default
 
 
-def _frame(instrument: Instrument, days: int, interval: str):
-    """Zwraca notowania instrumentu z ostatnich `days` dni w interwale dziennym albo godzinowym."""
+def _frame(instrument: Instrument, days: int, interval: str, currency: str | None = None):
+    """Zwraca notowania instrumentu z ostatnich `days` dni w interwale dziennym albo godzinowym, w walucie `currency`."""
     if interval == HOURLY:
-        return analysis.intraday_frame(instrument, timezone.now() - timedelta(days=days))
-    return analysis.quotes_frame(instrument, timezone.localdate() - timedelta(days=days))
+        return analysis.intraday_frame(instrument, timezone.now() - timedelta(days=days), currency)
+    return analysis.quotes_frame(instrument, timezone.localdate() - timedelta(days=days), currency)
 
 
 def _time_axis(instrument: Instrument, index, interval: str, skip_weekends: bool | None = None) -> charts.TimeAxis:
@@ -112,6 +115,7 @@ def _redirect_back(request, fallback: str):
 def _overview(request, days: int) -> dict:
     """Zwraca dane przeglądu: aktywne i wybrane instrumenty, wiersze statystyk oraz ceny zamknięcia do wykresów."""
     start = timezone.localdate() - timedelta(days=days)
+    currency = display_currency(request)
     colors = _instrument_colors()
     active = sorted(Instrument.objects.filter(is_active=True), key=lambda i: i.label.lower())
     selected = _selected_ids(request, active)
@@ -121,13 +125,13 @@ def _overview(request, days: int) -> dict:
     for instrument in active:
         if instrument.pk not in selected:
             continue
-        df = analysis.quotes_frame(instrument, start)
+        df = analysis.quotes_frame(instrument, start, currency)
         if df.empty:
             continue
         summary = analysis.summarize(df, analysis.PERIODS_PER_YEAR[instrument.instrument_type])
         rows.append({
             "instrument": instrument, "summary": summary, "color": colors.get(instrument.pk),
-            "name": names[instrument.pk],
+            "name": names[instrument.pk], "currency": df.attrs["currency"],
         })
         closes[names[instrument.pk]] = df["close"]
     return {"active": active, "selected": selected, "rows": rows, "closes": closes, "colors": colors}
@@ -170,6 +174,14 @@ def _deletion_counts(instrument: Instrument) -> dict:
 
 
 @require_POST
+def set_currency(request):
+    """Zapamiętuje w sesji walutę wyświetlania kwot; pusta albo nieznana wartość przywraca waluty notowań."""
+    value = request.POST.get("currency", "")
+    request.session[CURRENCY_SESSION_KEY] = value if value in DISPLAY_CURRENCIES else ""
+    return _redirect_back(request, reverse("dashboard:index"))
+
+
+@require_POST
 def overview_visibility(request, pk: int):
     """Usuwa instrument z widoku przeglądu (`action=hide`) albo przywraca go (`action=show`); dane zostają."""
     instrument = get_object_or_404(Instrument, pk=pk)
@@ -201,7 +213,9 @@ def instrument_detail(request, pk: int):
     instrument = get_object_or_404(Instrument, pk=pk)
     interval = _interval(request)
     days = _period(request, interval)
-    df = _frame(instrument, days, interval)
+    currency = display_currency(request)
+    df = _frame(instrument, days, interval, currency)
+    price_currency = df.attrs.get("currency", instrument.currency)
 
     style = request.GET.get("chart")
     style = style if style in charts.CHART_STYLES else charts.CHART_STYLES[0]
@@ -220,6 +234,7 @@ def instrument_detail(request, pk: int):
 
     context = {
         "instrument": instrument,
+        "price_currency": price_currency,
         "interval": interval,
         "hourly": interval == HOURLY,
         # Wskaźniki liczone są na świecach, więc ich okresy podajemy w godzinach albo dniach.
@@ -244,14 +259,14 @@ def instrument_detail(request, pk: int):
         axis = _time_axis(instrument, df.index, interval)
         context.update(
             summary=analysis.summarize(df, analysis.bars_per_year(df, instrument.instrument_type)),
-            price_chart=charts.price_chart(df, instrument.currency, style, axis, bands),
+            price_chart=charts.price_chart(df, price_currency, style, axis, bands),
             rsi_chart=charts.rsi_chart(df, axis),
             macd_chart=charts.macd_chart(df, charts.price_format(df["close"]), axis),
             volume_chart=charts.volume_chart(df, axis),
             plotly_js_url=charts.PLOTLY_JS_URL,
         )
         if benchmark:
-            benchmark_df = _frame(benchmark, days, interval)
+            benchmark_df = _frame(benchmark, days, interval, currency)
             comparison = (
                 analysis.compare_with_benchmark(df["close"], benchmark_df["close"]) if not benchmark_df.empty else None
             )
@@ -385,11 +400,12 @@ def export_quotes(request, pk: int):
     """Zwraca plik CSV z notowaniami instrumentu (dziennymi albo godzinowymi) w wybranym okresie ze wskaźnikami."""
     instrument = get_object_or_404(Instrument, pk=pk)
     interval = _interval(request)
-    df = _frame(instrument, _period(request, interval), interval)
+    df = _frame(instrument, _period(request, interval), interval, display_currency(request))
     if df.empty:
         raise Http404("Brak notowań w wybranym okresie.")
     hourly = interval == HOURLY
-    parts = [instrument.symbol, *([HOURLY] if hourly else []), df.index[0].date(), df.index[-1].date()]
+    converted = [df.attrs["currency"]] if df.attrs["currency"] != instrument.currency else []
+    parts = [instrument.symbol, *([HOURLY] if hourly else []), *converted, df.index[0].date(), df.index[-1].date()]
     fmt = exports.csv_format(request.GET.get("format"))
     return exports.csv_response(exports.quotes_table(df, hourly), exports.export_filename(*parts), fmt, index=True)
 
@@ -451,8 +467,9 @@ def alert_delete(request, pk: int):
     return redirect("dashboard:alert_list")
 
 
-def _portfolio_parts() -> list[analysis.CurrencyPortfolio]:
-    return analysis.portfolio(list(Position.objects.select_related("instrument")))
+def _portfolio_parts(request) -> list[analysis.CurrencyPortfolio]:
+    positions = list(Position.objects.select_related("instrument"))
+    return analysis.portfolio(positions, display_currency(request))
 
 
 def _position_initial(instrument_pk: str) -> dict:
@@ -471,7 +488,7 @@ def portfolio(request):
     """Zwraca portfel: dla każdej waluty sumy, zsumowane pozycje i wykres wartości, oraz listę zakupów."""
     colors = _instrument_colors()
     parts = []
-    for part in _portfolio_parts():
+    for part in _portfolio_parts(request):
         # Weekendy pomijamy, gdy w tej walucie nie ma kryptowalut notowanych codziennie.
         skip_weekends = all(h.instrument.instrument_type != Instrument.Type.CRYPTO for h in part.holdings)
         parts.append({
@@ -547,7 +564,7 @@ def position_delete(request, pk: int):
 
 def export_portfolio(request):
     """Zwraca plik CSV z dzienną wartością i kosztem części portfela w walucie podanej parametrem `currency`."""
-    part = next((p for p in _portfolio_parts() if p.currency == request.GET.get("currency")), None)
+    part = next((p for p in _portfolio_parts(request) if p.currency == request.GET.get("currency")), None)
     if part is None:
         raise Http404("Brak pozycji w tej walucie.")
     filename = exports.export_filename("portfel", part.currency, timezone.localdate())

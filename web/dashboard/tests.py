@@ -6,7 +6,7 @@ import pandas as pd
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from market.models import Alert, FetchRun, Instrument, IntradayQuote, Position, Quote
+from market.models import Alert, ExchangeRate, FetchRun, Instrument, IntradayQuote, Position, Quote
 
 from . import analysis, charts
 from .collector_runner import RunResult, parse_log
@@ -908,3 +908,59 @@ class NamingAndSearchTests(TestCase):
                 "symbol": "pkn.wa", "instrument_type": "stock", "display_name": "Orlen",
             })
         run.assert_called_once_with("add", "PKN.WA", "--type", "stock", "--display-name", "Orlen")
+
+
+class CurrencyTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.aaa = Instrument.objects.create(symbol="AAA", name="AAA", instrument_type="stock", currency="USD")
+        cls.cdr = Instrument.objects.create(symbol="CDR.WA", name="CDR", instrument_type="stock", currency="PLN")
+        # Piątek 2026-11-20 i poniedziałek 2026-11-23; w weekend obowiązuje kurs z piątku.
+        for day, close in ((20, 100), (23, 110)):
+            Quote.objects.create(
+                instrument=cls.aaa, trade_date=datetime.date(2026, 11, day), open=Decimal(close),
+                high=Decimal(close), low=Decimal(close), close=Decimal(close), volume=Decimal(7), source="test",
+            )
+        for currency, day, rate in (("USD", 20, "4.0"), ("USD", 23, "4.2"), ("EUR", 20, "4.5")):
+            ExchangeRate.objects.create(currency=currency, rate_date=datetime.date(2026, 11, day), rate_pln=Decimal(rate))
+
+    def test_factors_follow_last_published_rate(self):
+        """Mnożnik dnia bez tabeli NBP to kurs z poprzedniej tabeli; kurs krzyżowy liczony jest przez złotego."""
+        factors = analysis.fx_factors("USD", "PLN", datetime.date(2026, 11, 20))
+        self.assertEqual([factors[f"2026-11-{d}"] for d in (20, 22, 23)], [4.0, 4.0, 4.2])
+        self.assertAlmostEqual(analysis.fx_factors("USD", "EUR", datetime.date(2026, 11, 20)).iloc[0], 4.0 / 4.5)
+        self.assertEqual(analysis.fx_factors("USDT", "USD", datetime.date(2026, 11, 20)).iloc[0], 1.0)
+        self.assertIsNone(analysis.fx_factors("GBP", "PLN", datetime.date(2026, 11, 20)))
+
+    def test_frame_prices_are_converted_and_volume_is_not(self):
+        """Ceny notowań przelicza kurs z dnia notowania, wolumen zostaje, a bez kursów waluta się nie zmienia."""
+        start = datetime.date(2026, 11, 20)
+        df = analysis.quotes_frame(self.aaa, start, "PLN")
+        self.assertEqual((list(df["close"]), list(df["volume"]), df.attrs["currency"]), ([400.0, 462.0], [7.0, 7.0], "PLN"))
+        self.assertEqual(analysis.quotes_frame(self.aaa, start).attrs["currency"], "USD")
+        gbp = Instrument.objects.create(symbol="GBX", name="GBX", instrument_type="stock", currency="GBP")
+        Quote.objects.create(
+            instrument=gbp, trade_date=start, open=1, high=1, low=1, close=1, volume=1, source="test",
+        )
+        self.assertEqual(analysis.quotes_frame(gbp, start, "PLN").attrs["currency"], "GBP")
+
+    def test_portfolio_in_one_currency(self):
+        """W wybranej walucie portfel ma jedną część: koszt po kursie z dnia zakupu, wartość po bieżącym kursie."""
+        Position.objects.create(instrument=self.aaa, quantity=1, price=100, bought_on=datetime.date(2026, 11, 20))
+        Position.objects.create(instrument=self.cdr, quantity=10, price=50, bought_on=datetime.date(2026, 11, 23))
+        positions = list(Position.objects.select_related("instrument"))
+        (part,) = analysis.portfolio(positions, "PLN")
+        self.assertEqual(part.currency, "PLN")
+        self.assertEqual((part.cost, part.value), (900.0, 962.0))
+        self.assertEqual(list(part.history["value"]), [400.0, 962.0])
+        self.assertEqual(len(analysis.portfolio(positions)), 2)
+
+    def test_currency_switch_is_kept_in_session(self):
+        """Wybór waluty w nagłówku obowiązuje na kolejnych stronach, a pusta wartość wraca do walut notowań."""
+        self.client.post(reverse("dashboard:set_currency"), {"currency": "PLN"})
+        page = self.client.get(reverse("dashboard:instrument_detail", args=[self.aaa.pk]), {"days": 3650})
+        self.assertContains(page, "ceny w PLN przeliczone z USD średnim kursem NBP")
+        self.assertContains(page, '<option value="PLN" selected>PLN</option>', html=True)
+        self.client.post(reverse("dashboard:set_currency"), {"currency": "XYZ"})
+        page = self.client.get(reverse("dashboard:instrument_detail", args=[self.aaa.pk]), {"days": 3650})
+        self.assertContains(page, "waluta USD")

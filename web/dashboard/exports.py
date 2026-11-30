@@ -70,7 +70,7 @@ def summary_table(rows: list[dict]) -> pd.DataFrame:
             "symbol": instrument.symbol,
             "nazwa": instrument.name,
             "typ": instrument.get_instrument_type_display(),
-            "waluta": instrument.currency,
+            "waluta": row.get("currency", instrument.currency),
             "pierwsze_notowanie": summary.first_date.isoformat(),
             "ostatnie_notowanie": summary.last_date.isoformat(),
             "ostatnie_zamkniecie": summary.last_close,

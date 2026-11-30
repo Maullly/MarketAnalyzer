@@ -53,6 +53,7 @@ Etap 1 - szkielet projektu:
 - [x] notowania godzinowe (`IntradayQuote`, świece 1h) obok dziennych, z przełącznikiem interwału na stronie instrumentu
 - [x] alerty cenowe sprawdzane przez collector po każdym pobraniu notowań
 - [x] portfel inwestycyjny: zakupy, bieżąca wartość i wynik, historia wartości osobno dla każdej waluty
+- [x] przeliczanie walut: wybór waluty wyświetlania (PLN, USD, EUR) według średnich kursów NBP
 
 ## Dashboard
 
@@ -61,7 +62,7 @@ Etap 1 - szkielet projektu:
 | `/` przegląd | instrumenty na przeglądzie (× usuwa z widoku albo całkowicie, „Dodaj do widoku” przywraca), tabela statystyk, porównanie wyników (start okresu = 100), korelacja dziennych stóp zwrotu, przycisk pobrania najnowszych danych |
 | `/instrument/<id>/` | statystyki instrumentu z RSI, wykres świecowy albo liniowy ze średnimi SMA 20/50 i wstęgami Bollingera, porównanie z indeksem, wykresy RSI i MACD, wolumen, pobranie danych tego instrumentu; świece dzienne albo godzinowe |
 | `/instruments/` | dodawanie instrumentów z podpowiedziami (z automatycznym pobraniem roku historii), zmiana krótkiej nazwy, ukrywanie i usuwanie |
-| `/portfolio/` | portfel: dodawanie zakupów, dla każdej waluty podsumowanie (koszt, wartość, wynik), pozycje z udziałem, wykres i eksport CSV wartości w czasie |
+| `/portfolio/` | portfel: dodawanie zakupów, dla każdej waluty (albo w wybranej walucie wyświetlania) podsumowanie (koszt, wartość, wynik), pozycje z udziałem, wykres i eksport CSV wartości w czasie |
 | `/alerts/` | alerty cenowe: dodawanie, lista z bieżącą wartością warunku, ponowne uzbrajanie i usuwanie |
 
 - Okres analizy (30, 90, 180, 365 dni) wybiera się przyciskami nad wykresami (parametr `?days=`).
@@ -97,10 +98,17 @@ Etap 1 - szkielet projektu:
   jednorazowo; liczba wyzwolonych alertów widnieje w nawigacji obok „Alerty”. Strona instrumentu ma przycisk
   „Dodaj alert” z wybranym już instrumentem.
 - Portfel: zakup to instrument, ilość, cena za sztukę w walucie notowań i data. Zakupy jednego instrumentu
-  sumują się w pozycję ze średnią ceną zakupu. Aplikacja nie pobiera kursów walut, więc USD, PLN i USDT mają
-  osobne podsumowania i wykresy. Bieżąca wartość liczona jest z ostatniego zamknięcia (najnowsza świeca
+  sumują się w pozycję ze średnią ceną zakupu. W walutach notowań USD, PLN i USDT mają osobne podsumowania
+  i wykresy, a po wyborze waluty wyświetlania portfel ma jedno podsumowanie (patrz niżej). Bieżąca wartość liczona jest z ostatniego zamknięcia (najnowsza świeca
   godzinowa, a bez niej dzienna), a historia wartości z zamknięć dziennych - w dniu bez sesji obowiązuje ostatnie
   zamknięcie, a przed pierwszym notowaniem instrumentu pozycja wyceniana jest po cenie zakupu.
+- Waluta wyświetlania: lista „Waluta” w nagłówku (waluty notowań, PLN, USD, EUR), zapamiętana w sesji.
+  Po wyborze waluty ceny są przeliczane średnim kursem NBP (tabela A) z dnia notowania, a w dzień bez tabeli
+  z ostatniego wcześniejszego kursu; stopy zwrotu, zmienność, wskaźniki i wykresy liczone są na przeliczonych
+  cenach, więc obejmują też zmianę kursu waluty. Stablecoiny (USDT, USDC, FDUSD) przeliczane są jak USD (1:1).
+  W portfelu koszt zakupu przeliczany jest po kursie z dnia zakupu, a wartość po kursie z dnia wyceny.
+  Instrument w walucie bez kursu NBP zostaje w walucie notowań. Alerty i lista zakupów są zawsze w walucie
+  notowań, a eksport CSV - w walucie wyświetlania (z jej kodem w nazwie pliku).
 - Aplikacja nie ma logowania - przeznaczona jest do uruchamiania lokalnie.
 
 Statystyki (`web/dashboard/analysis.py`):
@@ -131,6 +139,10 @@ i zapisuje je w tabelach aplikacji `market` (przez Django ORM).
 | `crypto` | Binance, publiczne API | `BTCUSDT`, `ETHUSDT` |
 | `stock`  | Yahoo Finance, endpoint wykresów (nieoficjalny) | `AAPL`, `MSFT`, `CDR.WA`, `PKO.WA` |
 | `index`  | Yahoo Finance, jak akcje | `^GSPC` (S&P 500), `^NDX` (NASDAQ-100), `ETFBW20TR.WA` |
+
+Po notowaniach `fetch` pobiera też średnie kursy NBP (`market_exchangerate`, API `api.nbp.pl`, tabela A)
+walut notowań aktywnych instrumentów oraz walut wyświetlania: za pierwszym razem dwa lata wstecz, potem od
+ostatniego zapisanego dnia. Błąd kursu trafia do logu i kodu wyjścia, ale nie zmienia wyniku przebiegu.
 
 Yahoo nie udostępnia historii polskich indeksów (WIG20, WIG - tylko bieżący dzień), dlatego jako punkt
 odniesienia dla GPW służy fundusz Beta ETF WIG20TR (`ETFBW20TR.WA`), który odwzorowuje WIG20 z dywidendami:

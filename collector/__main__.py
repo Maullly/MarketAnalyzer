@@ -103,6 +103,7 @@ def cmd_fetch(args) -> int:
         run.finish(errors)
         raise
     run.finish(errors)
+    rates_failed = _fetch_rates()
     total = run.instruments_ok + run.instruments_failed
     failed = f", z błędem: {run.instruments_failed}" if run.instruments_failed else ""
     summary_log.info(
@@ -111,7 +112,24 @@ def cmd_fetch(args) -> int:
     )
     for alert in check_alerts(instruments):
         log.warning("Alert %s: %s (obecnie %s)", alert.instrument.title, alert.describe(), describe_value(alert))
-    return 1 if run.instruments_failed else 0
+    return 1 if run.instruments_failed or rates_failed else 0
+
+
+def _fetch_rates() -> bool:
+    """Pobiera kursy NBP potrzebne do przeliczania walut; zwraca True, gdy któraś waluta zawiodła."""
+    from .service import collect_rates, rate_currencies
+
+    failed = False
+    for currency in rate_currencies():
+        # Brak kursu nie psuje pobranych notowań, więc nie wpływa na wynik przebiegu w historii pobrań.
+        try:
+            result = collect_rates(currency)
+        except ProviderError as exc:
+            failed = True
+            log.error("Kursy NBP %s: %s", currency, exc)
+            continue
+        log.info("Kursy NBP %s: od %s zapisano kursów: %d", currency, result.start, result.saved)
+    return failed
 
 
 def cmd_list(args) -> int:

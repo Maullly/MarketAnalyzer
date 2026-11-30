@@ -3,10 +3,11 @@ from decimal import Decimal
 from unittest import mock
 
 from django.test import TestCase
-from market.models import Alert, FetchRun, Instrument, IntradayQuote, Quote
+from market.models import Alert, ExchangeRate, FetchRun, Instrument, IntradayQuote, Quote
 
 from collector.__main__ import main
 from collector.providers import Bar, IntradayBar, ProviderError
+from collector.providers.nbp import Rate
 
 
 class StubProvider:
@@ -31,13 +32,30 @@ class StubProvider:
         return [IntradayBar(datetime.datetime(2026, 11, 24, 9, tzinfo=datetime.UTC), one, one, one, one, one)]
 
 
+class StubRates:
+    """Dostawca kursów testowy: jeden kurs na dzień `start`, a dla walut z `failing` błąd."""
+
+    name = "stub"
+
+    def __init__(self, failing=()):
+        self.failing = set(failing)
+        self.requested = []
+
+    def rates(self, code, start, end):
+        self.requested.append(code)
+        if code in self.failing:
+            raise ProviderError(f"brak kursu {code}")
+        return [Rate(start, Decimal("4"))]
+
+
 class FetchRunTests(TestCase):
     def setUp(self):
         for symbol in ("AAA", "BBB"):
             Instrument.objects.create(symbol=symbol, name=symbol, instrument_type="stock", currency="USD")
 
-    def fetch(self, provider, *extra):
+    def fetch(self, provider, *extra, rates=None):
         with mock.patch("collector.service.provider_for", return_value=provider), \
+                mock.patch("collector.service.RATE_PROVIDER", rates or StubRates()), \
                 mock.patch("collector.__main__.django_setup.setup"):
             return main(["fetch", *extra])
 
@@ -102,3 +120,19 @@ class FetchRunTests(TestCase):
         run = FetchRun.objects.get()
         self.assertEqual(run.status, FetchRun.Status.ERROR)
         self.assertIn("baza niedostępna", run.errors)
+
+    def test_fetch_saves_rates_of_quote_and_display_currencies(self):
+        """Pobranie zapisuje kursy NBP walut notowań i walut wyświetlania, bez złotego i stablecoinów."""
+        Instrument.objects.create(symbol="BTCUSDT", name="BTC", instrument_type="crypto", currency="USDT")
+        rates = StubRates()
+        self.assertEqual(self.fetch(StubProvider(), rates=rates), 0)
+        self.assertEqual(sorted(rates.requested), ["EUR", "USD"])
+        self.assertEqual(ExchangeRate.objects.filter(currency="USD").get().rate_pln, 4)
+
+    def test_rate_failure_is_reported_without_failing_the_run(self):
+        """Błąd kursu waluty trafia do logu i kodu wyjścia, ale nie zmienia wyniku pobrania notowań."""
+        with self.assertLogs("collector", "ERROR") as logs:
+            code = self.fetch(StubProvider(), rates=StubRates(failing={"EUR"}))
+        self.assertEqual(code, 1)
+        self.assertEqual(logs.output, ["ERROR:collector:Kursy NBP EUR: brak kursu EUR"])
+        self.assertEqual(FetchRun.objects.get().status, FetchRun.Status.OK)

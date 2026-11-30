@@ -7,10 +7,13 @@ from decimal import Decimal
 
 from django.db.models import Max
 from django.utils import timezone
-from market.models import Alert, Instrument, IntradayQuote, Quote, format_pl
+from market.models import (
+    BASE_CURRENCY, DISPLAY_CURRENCIES, Alert, ExchangeRate, Instrument, IntradayQuote, Quote, format_pl, rate_currency,
+)
 from market.naming import display_name_for
 
 from .providers import PROVIDERS, Provider, ProviderError
+from .providers.nbp import NbpProvider
 
 DAILY, HOURLY = "1d", "1h"
 INTERVALS = (DAILY, HOURLY)
@@ -18,12 +21,15 @@ DEFAULT_HISTORY_DAYS = 365
 # Świec godzinowych jest ok. 24 razy więcej niż dziennych, a 60 dni wystarcza na najdłuższy okres
 # wykresu godzinowego razem z rozbiegiem wskaźników.
 DEFAULT_HOURLY_HISTORY_DAYS = 60
+# Kursy sięgają dalej niż notowania, bo wskaźniki liczone są z rozbiegiem przed początkiem wykresu.
+DEFAULT_RATE_HISTORY_DAYS = 2 * DEFAULT_HISTORY_DAYS
 QUOTE_FIELDS = ["open", "high", "low", "close", "volume", "source", "fetched_at"]
 # Zmiana ceny tego samego notowania o ponad połowę w górę albo w dół oznacza przeliczenie historii (split),
 # a nie domknięcie sesji.
 SPLIT_RATIO = Decimal("1.5")
 
 log = logging.getLogger(__name__)
+RATE_PROVIDER = NbpProvider()
 
 
 @dataclass(frozen=True)
@@ -167,3 +173,25 @@ def describe_value(alert: Alert) -> str:
     if alert.is_price:
         return f"{format_pl(alert.triggered_value)} {alert.instrument.currency}"
     return f"{alert.triggered_value:+.2f}%".replace(".", ",")
+
+
+def rate_currencies() -> list[str]:
+    """Zwraca waluty, których kursy NBP są potrzebne: walut notowań aktywnych instrumentów i walut wyświetlania."""
+    used = Instrument.objects.filter(is_active=True).values_list("currency", flat=True)
+    return sorted({rate_currency(c) for c in [*used, *DISPLAY_CURRENCIES]} - {BASE_CURRENCY})
+
+
+def collect_rates(currency: str, provider: NbpProvider | None = None) -> CollectResult:
+    """Pobiera i zapisuje średnie kursy NBP waluty od ostatniego zapisanego dnia albo z dwóch lat wstecz."""
+    provider = provider or RATE_PROVIDER
+    today = timezone.localdate()
+    last = ExchangeRate.objects.filter(currency=currency).aggregate(last=Max("rate_date"))["last"]
+    start = last or today - timedelta(days=DEFAULT_RATE_HISTORY_DAYS)
+    rates = provider.rates(currency, start, today)
+    ExchangeRate.objects.bulk_create(
+        [ExchangeRate(currency=currency, rate_date=r.rate_date, rate_pln=r.rate_pln) for r in rates],
+        update_conflicts=True,
+        unique_fields=["currency", "rate_date"],
+        update_fields=["rate_pln", "fetched_at"],
+    )
+    return CollectResult(start=start, saved=len(rates), skipped=0)

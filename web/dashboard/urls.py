@@ -17,6 +17,7 @@ urlpatterns = [
     path("instruments/<int:pk>/rename/", views.instrument_rename, name="instrument_rename"),
     path("instruments/search/", views.instrument_search, name="instrument_search"),
     path("overview/<int:pk>/visibility/", views.overview_visibility, name="overview_visibility"),
+    path("currency/", views.set_currency, name="set_currency"),
     path("portfolio/", views.portfolio, name="portfolio"),
     path("portfolio/add/", views.position_add, name="position_add"),
     path("portfolio/price/", views.position_price, name="position_price"),

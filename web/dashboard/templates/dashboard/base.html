@@ -32,6 +32,11 @@
         header a { color: var(--text-primary); text-decoration: none; }
         header .brand { font-weight: 600; }
         .nav { display: flex; gap: 4px; }
+        .currency-switch { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+        .currency-switch select {
+            font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px;
+            background: var(--surface); color: var(--text-primary);
+        }
         .nav a { padding: 6px 10px; border-radius: 6px; color: var(--text-secondary); }
         .nav a:hover { background: var(--page); }
         .badge {
@@ -159,6 +164,7 @@
         .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
         .stat .label { color: var(--text-secondary); font-size: 13px; }
         .stat .value { font-size: 20px; font-weight: 600; }
+        .stat .value .unit { font-size: 14px; font-weight: 400; color: var(--text-secondary); white-space: nowrap; }
         .grid-2 { display: grid; grid-template-columns: 1fr; gap: 16px; }
         .empty { color: var(--text-secondary); }
         code { background: var(--grid); padding: 1px 5px; border-radius: 4px; }
@@ -176,6 +182,18 @@
                 <a href="{% url 'dashboard:alert_list' %}"{% if name == "alert_list" %} aria-current="page"{% endif %}>Alerty{% if triggered_alerts %} <span class="badge" title="Wyzwolone alerty">{{ triggered_alerts }}</span>{% endif %}</a>
             </nav>
         {% endwith %}
+        <form method="post" action="{% url 'dashboard:set_currency' %}" class="currency-switch">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <label for="display-currency">Waluta</label>
+            <select id="display-currency" name="currency" onchange="this.form.submit()">
+                <option value="">waluty notowań</option>
+                {% for code in display_currencies %}
+                    <option value="{{ code }}"{% if code == display_currency %} selected{% endif %}>{{ code }}</option>
+                {% endfor %}
+            </select>
+            <noscript><button type="submit" class="button small secondary">Zmień</button></noscript>
+        </form>
     </div>
 </header>
 <main class="wrap">

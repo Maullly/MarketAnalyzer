@@ -6,8 +6,14 @@
 {% block content %}
 <h1>Portfel</h1>
 <p class="subtitle">
-    Zakupy instrumentów wycenione po ostatniej cenie zamknięcia. Kwoty są w walucie notowań, a każda waluta ma osobne
-    podsumowanie, bo aplikacja nie pobiera kursów walut.
+    Zakupy instrumentów wycenione po ostatniej cenie zamknięcia.
+    {% if display_currency %}
+        Kwoty są przeliczone na {{ display_currency }} średnim kursem NBP: koszt po kursie z dnia zakupu, wartość po kursie
+        z dnia wyceny, więc wynik obejmuje też zmianę kursu waluty.
+    {% else %}
+        Kwoty są w walucie notowań, a każda waluta ma osobne podsumowanie. Wspólne podsumowanie daje wybór waluty
+        w nagłówku.
+    {% endif %}
 </p>
 
 <section class="card">
@@ -62,7 +68,7 @@
 {% for item in parts %}
     {% with part=item.part %}
     <section class="card">
-        <h2>Część w {{ part.currency }}</h2>
+        <h2>{% if part.currency == display_currency %}Portfel w {{ part.currency }}{% else %}Część w {{ part.currency }}{% endif %}</h2>
         <div class="stats" aria-label="Podsumowanie części w {{ part.currency }}">
             <div class="stat"><div class="label">Koszt zakupu</div><div class="value">{{ part.cost|amount }} {{ part.currency }}</div></div>
             <div class="stat"><div class="label">Wartość</div><div class="value">{{ part.value|amount }} {{ part.currency }}</div></div>

@@ -4,6 +4,8 @@ from unittest import TestCase, mock
 
 from collector.providers import yahoo
 from collector.providers.base import Bar
+from collector.providers import nbp
+from collector.providers.base import ProviderError
 from collector.providers.binance import parse_hourly_klines, parse_klines
 from collector.providers.yahoo import YahooProvider, parse_chart, parse_hourly_chart
 
@@ -148,3 +150,38 @@ class SearchTests(TestCase):
             SearchHit("9PR.DU", "XTB SA", ("stock",), "Dusseldorf Stock Exchange"),
         ]
         self.assertEqual(self.run_search("xtb", "stock", hits), [("XTB.WA", "stock", "XTB")])
+
+
+# Rzeczywista odpowiedź API NBP dla USD z 2026-11-26..2026-11-30 (bez weekendu).
+NBP_RESPONSE = {
+    "table": "A", "currency": "dolar amerykański", "code": "USD",
+    "rates": [
+        {"no": "230/A/NBP/2026", "effectiveDate": "2026-11-26", "mid": 4.0835},
+        {"no": "231/A/NBP/2026", "effectiveDate": "2026-11-27", "mid": 4.0754},
+        {"no": "232/A/NBP/2026", "effectiveDate": "2026-11-30", "mid": 4.1031},
+    ],
+}
+
+
+class NbpTests(TestCase):
+    def test_response_is_parsed_to_rates(self):
+        """Odpowiedź NBP daje kursy z dniem publikacji i dokładną wartością dziesiętną."""
+        rates = nbp.parse_rates(NBP_RESPONSE)
+        self.assertEqual([r.rate_date.day for r in rates], [26, 27, 30])
+        self.assertEqual(rates[0].rate_pln, Decimal("4.0835"))
+
+    def test_long_period_is_split_and_days_without_table_are_empty(self):
+        """Okres dłuższy niż limit API idzie kilkoma zapytaniami, a odpowiedź „Brak danych” to brak kursów."""
+        responses = [NBP_RESPONSE, ProviderError("HTTP 404 z https://api.nbp.pl: 404 NotFound - Brak danych")]
+        with mock.patch.object(nbp, "get_json", side_effect=responses) as get_json:
+            rates = nbp.NbpProvider().rates("USD", datetime.date(2026, 7, 1), datetime.date(2026, 11, 30))
+        self.assertEqual(len(rates), 3)
+        first, second = (call.args[0] for call in get_json.call_args_list)
+        self.assertIn("/usd/2026-07-01/2026-09-28/", first)
+        self.assertIn("/usd/2026-09-29/2026-11-30/", second)
+
+    def test_unknown_currency_is_an_error(self):
+        """Waluta spoza tabeli NBP daje błąd dostawcy z kodem waluty."""
+        with mock.patch.object(nbp, "get_json", side_effect=ProviderError("HTTP 404 z https://api.nbp.pl: 404 NotFound")):
+            with self.assertRaisesRegex(ProviderError, "NBP nie podaje kursu XYZ"):
+                nbp.NbpProvider().rates("XYZ", datetime.date(2026, 11, 1), datetime.date(2026, 11, 30))

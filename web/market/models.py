@@ -1,4 +1,4 @@
-"""Modele danych rynkowych: instrumenty, notowania (dzienne i godzinowe), historia pobrań, alerty i portfel."""
+"""Modele danych rynkowych: instrumenty, notowania (dzienne i godzinowe), historia pobrań, alerty, portfel i kursy walut."""
 
 import datetime
 from dataclasses import dataclass
@@ -347,3 +347,36 @@ class Position(models.Model):
     def cost(self) -> Decimal:
         """Koszt zakupu pozycji w walucie notowań."""
         return self.quantity * self.price
+
+
+# Waluty dostępne w przełączniku wyświetlania; PLN jest walutą bazową kursów NBP.
+DISPLAY_CURRENCIES = ["PLN", "USD", "EUR"]
+BASE_CURRENCY = "PLN"
+# Stablecoiny powiązane 1:1 z walutą, której kurs publikuje NBP (NBP nie notuje stablecoinów).
+PEGGED_CURRENCIES = {"USDT": "USD", "USDC": "USD", "FDUSD": "USD"}
+
+
+def rate_currency(currency: str) -> str:
+    """Zwraca kod waluty, której kurs NBP przelicza `currency` (dla stablecoina waluta powiązania)."""
+    return PEGGED_CURRENCIES.get(currency, currency)
+
+
+class ExchangeRate(models.Model):
+    """Średni kurs waluty w złotych z tabeli A NBP z dnia jego publikacji."""
+
+    currency = models.CharField("waluta", max_length=3, help_text="Kod ISO 4217, np. USD.")
+    rate_date = models.DateField("data kursu")
+    rate_pln = models.DecimalField("kurs w PLN", max_digits=18, decimal_places=8)
+    fetched_at = models.DateTimeField("pobrano", auto_now=True)
+
+    class Meta:
+        verbose_name = "kurs waluty"
+        verbose_name_plural = "kursy walut"
+        ordering = ["currency", "rate_date"]
+        constraints = [
+            models.UniqueConstraint(fields=["currency", "rate_date"], name="exchange_rate_currency_date_unique"),
+            models.CheckConstraint(condition=Q(rate_pln__gt=0), name="exchange_rate_positive"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.currency} {self.rate_date:%Y-%m-%d}: {format_pl(self.rate_pln)} PLN"
