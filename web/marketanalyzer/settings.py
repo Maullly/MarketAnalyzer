@@ -2,7 +2,7 @@
 Ustawienia Django projektu MarketAnalyzer.
 
 Sekret, tryb debug i dane dostępowe PostgreSQL pochodzą z pliku `.env` w katalogu głównym
-repozytorium (wzór: `.env.example`). Brak wymaganej wartości kończy start błędem
+repozytorium (lista zmiennych: README.md). Brak wymaganej wartości kończy start błędem
 `ImproperlyConfigured`.
 """
 
@@ -28,7 +28,7 @@ def env_required(name: str) -> str:
     """Zwraca wartość zmiennej środowiskowej; rzuca `ImproperlyConfigured`, gdy jest pusta lub jej brak."""
     value = os.environ.get(name, "")
     if not value:
-        raise ImproperlyConfigured(f"Ustaw {name} w pliku .env (patrz .env.example).")
+        raise ImproperlyConfigured(f"Ustaw {name} w pliku .env (patrz README.md).")
     return value
 
 

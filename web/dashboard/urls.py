@@ -19,6 +19,7 @@ urlpatterns = [
     path("overview/<int:pk>/visibility/", views.overview_visibility, name="overview_visibility"),
     path("portfolio/", views.portfolio, name="portfolio"),
     path("portfolio/add/", views.position_add, name="position_add"),
+    path("portfolio/price/", views.position_price, name="position_price"),
     path("portfolio/<int:pk>/delete/", views.position_delete, name="position_delete"),
     path("portfolio/historia.csv", views.export_portfolio, name="export_portfolio"),
     path("alerts/", views.alert_list, name="alert_list"),

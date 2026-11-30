@@ -732,9 +732,41 @@ class PortfolioTests(TestCase):
         detail = self.client.get(reverse("dashboard:instrument_detail", args=[self.aaa.pk]))
         self.assertContains(detail, f"/portfolio/?instrument={self.aaa.pk}")
         form = self.client.get(reverse("dashboard:portfolio"), {"instrument": self.aaa.pk}).context["form"]
-        self.assertEqual((form["instrument"].value(), form["price"].value()), (self.aaa.pk, Decimal(120)))
+        self.assertEqual((form["instrument"].value(), form["price"].value()), (self.aaa.pk, "120"))
         invalid = self.client.get(reverse("dashboard:portfolio"), {"instrument": "x"}).context["form"]
         self.assertIsNone(invalid["price"].value())
+
+    def test_price_hint_uses_close_of_purchase_day(self):
+        """Podpowiedź ceny to zamknięcie z dnia zakupu, a w dzień bez sesji z ostatniego wcześniejszego notowania."""
+        url = reverse("dashboard:position_price")
+        same_day = self.client.get(url, {"instrument": self.aaa.pk, "date": "2026-11-23"}).json()
+        self.assertEqual(same_day, {"price": "110", "note": "Cena zamknięcia z 2026-11-23: 110 USD."})
+        weekend = self.client.get(url, {"instrument": self.aaa.pk, "date": "2026-11-22"}).json()
+        self.assertEqual(weekend["price"], "100")
+        self.assertIn("ostatnie notowanie przed wybranym dniem", weekend["note"])
+        self.assertEqual(self.client.get(url, {"instrument": self.aaa.pk, "date": "2026-12-31"}).json()["price"], "120")
+
+    def test_price_hint_without_quotes_or_with_bad_input(self):
+        """Bez notowań do danego dnia cena jest pusta z wyjaśnieniem; zły instrument albo data dają 400."""
+        url = reverse("dashboard:position_price")
+        before = self.client.get(url, {"instrument": self.aaa.pk, "date": "2026-11-19"}).json()
+        self.assertEqual(before["price"], None)
+        self.assertIn("wpisz cenę", before["note"])
+        for params in ({"instrument": "x", "date": "2026-11-23"}, {"instrument": self.aaa.pk, "date": "2026-13-45"},
+                       {"instrument": self.aaa.pk, "date": "wczoraj"}, {"instrument": 999999, "date": "2026-11-23"}):
+            self.assertEqual(self.client.get(url, params).status_code, 400, params)
+
+    def test_price_hint_prefers_hourly_candle_of_running_session(self):
+        """W dniu, w którym są świece godzinowe nowsze od notowania dziennego, podpowiedzią jest ostatnia świeca."""
+        moment = timezone.make_aware(datetime.datetime(2026, 11, 25, 15, 0))
+        IntradayQuote.objects.create(
+            instrument=self.aaa, timestamp=moment, open=Decimal(125), high=Decimal(126), low=Decimal(125),
+            close=Decimal("125.5"), volume=Decimal(1), source="test",
+        )
+        url = reverse("dashboard:position_price")
+        data = self.client.get(url, {"instrument": self.aaa.pk, "date": "2026-11-25"}).json()
+        self.assertEqual(data, {"price": "125.5", "note": "Ostatnia cena z 2026-11-25 15:00: 125,5 USD."})
+        self.assertEqual(self.client.get(url, {"instrument": self.aaa.pk, "date": "2026-11-24"}).json()["price"], "120")
 
     def test_purchase_from_the_future_is_rejected(self):
         """Zakup z datą z przyszłości albo z ilością zero jest odrzucany z komunikatem."""

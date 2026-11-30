@@ -66,6 +66,17 @@ class Instrument(models.Model):
             return LatestClose(hourly["close"], timezone.localtime(hourly["timestamp"]))
         return LatestClose(daily["close"], daily["trade_date"]) if daily else None
 
+    def close_on(self, day: datetime.date) -> "LatestClose | None":
+        """Zwraca cenę zamknięcia z dnia `day` albo z ostatniego wcześniejszego notowania; None, gdy go brak.
+
+        Dla dnia trwającej sesji jest to najnowsza świeca godzinowa, jak w `latest_close`.
+        """
+        latest = self.latest_close()
+        if latest and _local_day(latest.at) <= day:
+            return latest
+        daily = self.quotes.filter(trade_date__lte=day).order_by("-trade_date").values("trade_date", "close").first()
+        return LatestClose(daily["close"], daily["trade_date"]) if daily else None
+
     def daily_change_pct(self) -> "Decimal | None":
         """Zwraca zmianę ostatniego zamknięcia dziennego względem poprzedniego w procentach albo None."""
         closes = list(self.quotes.order_by("-trade_date").values_list("close", flat=True)[:2])
@@ -80,6 +91,11 @@ class LatestClose:
 
     value: Decimal
     at: datetime.date | datetime.datetime
+
+
+def _local_day(moment: datetime.date | datetime.datetime) -> datetime.date:
+    """Zwraca dzień notowania: datę notowania dziennego albo lokalną datę świecy godzinowej."""
+    return moment.date() if isinstance(moment, datetime.datetime) else moment
 
 
 def _ohlcv_constraints(prefix: str) -> list[models.CheckConstraint]:

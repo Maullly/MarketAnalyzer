@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -8,14 +8,16 @@ from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
-from market.models import Alert, FetchRun, Instrument, IntradayQuote, Position
+from market.models import Alert, FetchRun, Instrument, IntradayQuote, Position, format_number, format_pl
 
 from . import analysis, charts, exports
 from .collector_runner import RunResult, run_collector, search_instruments
 from .forms import AddInstrumentForm, AlertForm, PositionForm
 from .schedule_status import schedule_enabled
+from .templatetags.market_format import quote_time
 
 PERIODS = [30, 90, 180, 365]
 DEFAULT_PERIOD = 180
@@ -464,7 +466,7 @@ def _position_initial(instrument_pk: str) -> dict:
     instrument = Instrument.objects.filter(pk=instrument_pk, is_active=True).first()
     if instrument:
         latest = instrument.latest_close()
-        initial |= {"instrument": instrument.pk, "price": latest.value.normalize() if latest else None}
+        initial |= {"instrument": instrument.pk, "price": format_number(latest.value) if latest else None}
     return initial
 
 
@@ -491,6 +493,37 @@ def portfolio(request):
     if parts:
         context["plotly_js_url"] = charts.PLOTLY_JS_URL
     return render(request, "dashboard/portfolio.html", context)
+
+
+def position_price(request):
+    """Zwraca JSON z podpowiedzią ceny zakupu instrumentu `instrument` w dniu `date`.
+
+    Pole `price` to zamknięcie z tego dnia albo ostatniego wcześniejszego notowania (None, gdy brak),
+    a `note` opisuje, skąd pochodzi cena. Nieznany instrument albo zła data daje 400.
+    """
+    pk = request.GET.get("instrument", "")
+    instrument = Instrument.objects.filter(pk=pk).first() if pk.isdecimal() else None
+    day = _parse_day(request.GET.get("date", ""))
+    if instrument is None or day is None:
+        return JsonResponse({"price": None, "note": ""}, status=400)
+    close = instrument.close_on(day)
+    if close is None:
+        return JsonResponse({"price": None, "note": "Brak notowań z tego dnia ani wcześniejszych - wpisz cenę."})
+    value, when = f"{format_pl(close.value)} {instrument.currency}", quote_time(close.at)
+    if isinstance(close.at, datetime):
+        note = f"Ostatnia cena z {when}: {value}."
+    elif close.at == day:
+        note = f"Cena zamknięcia z {when}: {value}."
+    else:
+        note = f"Cena zamknięcia z {when}: {value} (ostatnie notowanie przed wybranym dniem)."
+    return JsonResponse({"price": format_number(close.value), "note": note})
+
+
+def _parse_day(text: str) -> date | None:
+    try:
+        return parse_date(text)
+    except ValueError:
+        return None
 
 
 @require_POST

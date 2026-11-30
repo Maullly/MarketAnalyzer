@@ -26,8 +26,7 @@ MarketAnalyzer/
 │   ├── marketanalyzer/   # konfiguracja projektu (settings, urls, wsgi/asgi)
 │   ├── market/           # modele: Instrument, Quote, IntradayQuote, Alert, Position (wspólne z collectorem)
 │   └── dashboard/        # aplikacja: analiza i wizualizacja
-├── requirements.txt
-├── .env.example          # wzór konfiguracji lokalnej
+├── requirements.txt      # zależności i skrócona instrukcja uruchomienia
 └── README.md
 ```
 
@@ -208,8 +207,13 @@ python -m venv .venv
 .venv\Scripts\activate
 python -m pip install -r requirements.txt
 
-# 2. konfiguracja lokalna
-copy .env.example .env      # uzupełnij DJANGO_SECRET_KEY i POSTGRES_PASSWORD
+# 2. konfiguracja lokalna: plik .env w katalogu głównym (nie trafia do repozytorium)
+#    DJANGO_SECRET_KEY=<wygenerowany klucz, polecenie niżej>
+#    DJANGO_DEBUG=True
+#    DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost
+#    POSTGRES_PASSWORD=<hasło roli marketanalyzer>
+#    opcjonalnie POSTGRES_DB, POSTGRES_USER, POSTGRES_HOST, POSTGRES_PORT
+#    (domyślnie marketanalyzer, marketanalyzer, localhost, 5432)
 
 # 3. baza danych (PostgreSQL musi działać na localhost:5432)
 #    jednorazowo, jako superużytkownik postgres (psql lub pgAdmin):
