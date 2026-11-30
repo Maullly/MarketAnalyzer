@@ -90,7 +90,7 @@
                     {% with h=row.holding %}
                     <tr>
                         <td>
-                            {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}<a href="{% url 'dashboard:instrument_detail' h.instrument.pk %}">{{ h.instrument.label }}</a>
+                            {% if row.color %}<span class="swatch" style="{{ row.color.swatch_css }}"></span>{% endif %}<a href="{% url 'dashboard:instrument_detail' h.instrument.pk %}">{{ h.instrument.label }}</a>
                             <span class="muted">{{ h.instrument.symbol }}</span>
                         </td>
                         <td>{{ h.quantity|quantity }}</td>

@@ -798,21 +798,39 @@ class ReviewFixTests(TestCase):
         response = self.client.post(reverse("dashboard:instrument_delete", args=[instrument.pk]), follow=True)
         self.assertContains(response, "pozycje portfela: 1, alerty: 1")
 
-    def test_hiding_instrument_keeps_colors_of_others_and_frees_its_color(self):
-        """Ukrycie instrumentu nie zmienia kolorów pozostałych, a jego kolor dostaje instrument bez koloru."""
+    def test_ninth_instrument_gets_dashed_line_and_styles_stay_stable(self):
+        """Dziewiąty instrument dostaje pierwszy kolor z linią kreskowaną; ukrycie nie zmienia stylów pozostałych,
+        a zwolniony styl dostaje następny dodany instrument."""
         from .views import _instrument_colors
 
-        instruments = [
-            Instrument.objects.create(symbol=f"S{n}", name=f"S{n}", instrument_type="stock", currency="USD")
-            for n in range(len(charts.SERIES_COLORS) + 1)
-        ]
+        def add(n):
+            return Instrument.objects.create(symbol=f"S{n}", name=f"S{n}", instrument_type="stock", currency="USD")
+
+        instruments = [add(n) for n in range(len(charts.SERIES_COLORS) + 1)]
         first, second, ninth = instruments[0], instruments[1], instruments[-1]
-        colors = _instrument_colors()
-        self.assertNotIn(ninth.pk, colors)
+        styles = _instrument_colors()
+        self.assertEqual(styles[ninth.pk], charts.SeriesStyle(charts.SERIES_COLORS[0], "dash"))
+        self.assertEqual(styles[first.pk], charts.SeriesStyle(charts.SERIES_COLORS[0], "solid"))
         self.client.post(reverse("dashboard:instrument_toggle", args=[first.pk]))
-        colors_after = _instrument_colors()
-        self.assertEqual(colors_after[second.pk], colors[second.pk])
-        self.assertEqual(colors_after[ninth.pk], colors[first.pk])
+        tenth = add(99)
+        styles_after = _instrument_colors()
+        self.assertEqual((styles_after[second.pk], styles_after[ninth.pk]), (styles[second.pk], styles[ninth.pk]))
+        self.assertEqual(styles_after[tenth.pk], styles[first.pk])
+
+    def test_overview_charts_every_instrument_beyond_palette(self):
+        """Przegląd rysuje na wykresie także instrumenty ponad liczbę kolorów palety, z linią kreskowaną."""
+        for n in range(len(charts.SERIES_COLORS) + 1):
+            instrument = Instrument.objects.create(symbol=f"S{n}", name=f"S{n}", instrument_type="stock", currency="USD")
+            for day in (1, 2):
+                Quote.objects.create(
+                    instrument=instrument, trade_date=timezone.localdate() - datetime.timedelta(days=day),
+                    open=Decimal(10), high=Decimal(10), low=Decimal(10), close=Decimal(10), volume=Decimal(1),
+                    source="test",
+                )
+        response = self.client.get(reverse("dashboard:index"))
+        self.assertContains(response, '"name":"S8"')
+        self.assertContains(response, '"dash":"dash"')
+        self.assertContains(response, "border: 2px dashed #257de0")
 
     def test_timeout_finishes_running_fetch_run(self):
         """Przekroczenie limitu czasu przez collector kończy jego przebieg w historii jako błąd."""

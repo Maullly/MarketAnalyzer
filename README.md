@@ -69,9 +69,9 @@ Etap 1 - szkielet projektu:
   z okresami 7, 14, 30 i 60 dni. Wskaźniki (SMA, RSI, wstęgi Bollingera, MACD) liczone są wtedy na świecach
   godzinowych, np. RSI 14 obejmuje 14 godzin. Oś czasu pomija noce, weekendy i dni bez sesji, a godziny
   wyświetlane są w czasie polskim. Przegląd (`/`) pozostaje na notowaniach dziennych.
-- Każdy aktywny instrument ma zapamiętany kolor z 8-kolorowej palety wykresów, więc kolory pozostałych nie zmieniają
-  się przy dodawaniu i ukrywaniu. Ukrycie albo usunięcie instrumentu zwalnia kolor dla kolejnego bez koloru
-  (dziewiąty i dalsze są do tego czasu tylko w tabelach).
+- Każdy aktywny instrument ma zapamiętany styl serii: kolor z 8-kolorowej palety wykresów, a od dziewiątego
+  instrumentu te same kolory z linią kreskowaną, potem kropkowaną. Style pozostałych nie zmieniają się przy dodawaniu
+  i ukrywaniu, a ukrycie albo usunięcie instrumentu zwalnia jego styl dla następnego dodanego.
 - Instrumenty usunięte z widoku przeglądu zapamiętuje sesja przeglądarki; nowo dodany instrument jest widoczny od razu.
 - Instrument ma krótką nazwę (np. „Apple”, „CD Projekt Red”, „PKO”) używaną na wykresach i listach; tabele pokazują
   obok symbol, a pod spodem pełną nazwę. Krótka nazwa to pełna nazwa bez formy prawnej (S.A., Inc., Corporation),

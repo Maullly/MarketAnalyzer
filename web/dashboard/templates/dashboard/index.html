@@ -24,7 +24,7 @@
     <div class="chips" aria-label="Instrumenty na przeglądzie">
         {% for item in shown %}
             <span class="chip">
-                {% if item.color %}<span class="swatch" style="background: {{ item.color }}"></span>{% endif %}
+                {% if item.color %}<span class="swatch" style="{{ item.color.swatch_css }}"></span>{% endif %}
                 {{ item.instrument.label }}
                 <button type="button" class="chip-remove" aria-label="Usuń {{ item.instrument.label }}"
                         data-label="{{ item.instrument.label }}" data-symbol="{{ item.instrument.symbol }}"
@@ -127,7 +127,7 @@
                 {% for row in rows %}
                     <tr>
                         <td>
-                            {% if row.color %}<span class="swatch" style="background: {{ row.color }}"></span>{% endif %}
+                            {% if row.color %}<span class="swatch" style="{{ row.color.swatch_css }}"></span>{% endif %}
                             <a href="{% url 'dashboard:instrument_detail' row.instrument.pk %}?days={{ days }}">{{ row.name }}</a>
                             <span class="muted">{{ row.instrument.symbol }}</span>
                             <div class="fullname">{{ row.instrument.name }}</div>
@@ -149,9 +149,6 @@
     <div class="grid-2">
         <section class="card">
             <h2>Porównanie wyników (pierwsze notowanie w okresie = 100)</h2>
-            {% if uncharted %}
-                <p class="subtitle">Wykresy pokazują najwyżej 8 instrumentów. Bez wykresu: {{ uncharted|join:", " }} - ukryj część instrumentów na stronie Instrumenty, żeby je pokazać.</p>
-            {% endif %}
             {{ comparison_chart|safe }}
         </section>
         {% if correlation_chart %}

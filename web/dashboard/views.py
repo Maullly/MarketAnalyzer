@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from itertools import count
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -72,17 +73,16 @@ def _time_axis(instrument: Instrument, index, interval: str, skip_weekends: bool
     return charts.TimeAxis.daily(skip_weekends)
 
 
-def _instrument_colors() -> dict[int, str]:
-    """Zwraca kolory aktywnych instrumentów; instrumentom bez koloru przydziela wolne pozycje palety."""
-    # Paleta ma 8 odcieni, więc dalsze instrumenty dostają kolor dopiero po zwolnieniu któregoś (ukrycie, usunięcie)
-    # i do tego czasu są tylko w tabeli; kolejność przydziału to kolejność dodania.
+def _instrument_colors() -> dict[int, charts.SeriesStyle]:
+    """Zwraca styl serii każdego aktywnego instrumentu; instrumentom bez stylu przydziela najniższe wolne pozycje."""
     active = list(Instrument.objects.filter(is_active=True).order_by("pk"))
-    free = sorted(set(range(len(charts.SERIES_COLORS))) - {i.color_slot for i in active})
+    used = {i.color_slot for i in active}
+    free = (slot for slot in count() if slot not in used)
     for instrument in active:
-        if instrument.color_slot is None and free:
-            instrument.color_slot = free.pop(0)
+        if instrument.color_slot is None:
+            instrument.color_slot = next(free)
             instrument.save(update_fields=["color_slot"])
-    return {i.pk: charts.SERIES_COLORS[i.color_slot] for i in active if i.color_slot is not None}
+    return {i.pk: charts.SeriesStyle.for_slot(i.color_slot) for i in active}
 
 
 def _selected_ids(request, active: list[Instrument]) -> set[int]:
@@ -129,9 +129,7 @@ def _overview(request, days: int) -> dict:
             "instrument": instrument, "summary": summary, "color": colors.get(instrument.pk),
             "name": names[instrument.pk],
         })
-        # Wykresy porównawcze mają tyle kolorów, ile palety; nadmiarowe instrumenty zostają w tabeli.
-        if instrument.pk in colors:
-            closes[names[instrument.pk]] = df["close"]
+        closes[names[instrument.pk]] = df["close"]
     return {"active": active, "selected": selected, "rows": rows, "closes": closes, "colors": colors}
 
 
@@ -148,14 +146,13 @@ def index(request):
         "days": days,
         "periods": PERIODS,
         "rows": rows,
-        "uncharted": [row["name"] for row in rows if not row["color"]],
         "shown": [
             {"instrument": i, "color": colors.get(i.pk), **_deletion_counts(i)} for i in active if i.pk in selected
         ],
         "hidden_from_view": [i for i in active if i.pk not in selected],
     }
     if closes:
-        name_colors = {row["name"]: row["color"] for row in rows if row["color"]}
+        name_colors = {row["name"]: row["color"] for row in rows}
         context["comparison_chart"] = charts.comparison_chart(analysis.normalized(closes), name_colors)
         context["plotly_js_url"] = charts.PLOTLY_JS_URL
     if len(closes) > 1:

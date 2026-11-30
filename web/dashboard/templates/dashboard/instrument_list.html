@@ -48,7 +48,7 @@
                 {% for instrument in instruments %}
                     <tr{% if not instrument.is_active %} class="inactive"{% endif %}>
                         <td>
-                            {% if instrument.color %}<span class="swatch" style="background: {{ instrument.color }}"></span>{% endif %}
+                            {% if instrument.color %}<span class="swatch" style="{{ instrument.color.swatch_css }}"></span>{% endif %}
                             <a href="{% url 'dashboard:instrument_detail' instrument.pk %}">{{ instrument.label }}</a>
                             <span class="muted">{{ instrument.symbol }}</span>
                             <div class="fullname">{{ instrument.name }}</div>

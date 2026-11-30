@@ -10,6 +10,8 @@ PLOTLY_JS_URL = f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"
 
 # Paleta kategoryczna w stałej kolejności, sprawdzona walidatorem palet (rozróżnialna przy daltonizmie).
 SERIES_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+# Po wyczerpaniu palety kolory wracają z innym wzorem linii, bo nowych odcieni nie dodajemy (patrz CLAUDE.md).
+LINE_DASHES = ["solid", "dash", "dot"]
 # Kolory wykresu ceny sprawdzone jako komplet (każda para rozróżnialna). Świeca wzrostowa jest pusta
 # w środku, a spadkowa wypełniona, więc kierunek widać także bez rozróżniania barw.
 UP, DOWN = "#008a17", "#ec4647"
@@ -277,13 +279,36 @@ def volume_chart(df: pd.DataFrame, axis: TimeAxis = TimeAxis()) -> str:
     return _html(_layout(fig, height=220, legend=False))
 
 
-def comparison_chart(normalized_closes: pd.DataFrame, colors: dict[str, str]) -> str:
+@dataclass(frozen=True)
+class SeriesStyle:
+    """Wygląd serii instrumentu na wykresach: kolor z palety `SERIES_COLORS` i wzór linii z `LINE_DASHES`."""
+
+    color: str
+    dash: str
+
+    @classmethod
+    def for_slot(cls, slot: int) -> "SeriesStyle":
+        """Zwraca styl dla pozycji `slot`: kolejne kolory palety, a po jej wyczerpaniu te same z kolejnym wzorem."""
+        size = len(SERIES_COLORS)
+        return cls(SERIES_COLORS[slot % size], LINE_DASHES[slot // size % len(LINE_DASHES)])
+
+    @property
+    def swatch_css(self) -> str:
+        """Styl CSS próbki koloru w tabelach: pełny kwadrat albo ramka kreskowana lub kropkowana jak linia."""
+        if self.dash == "solid":
+            return f"background: {self.color}"
+        border = "dashed" if self.dash == "dash" else "dotted"
+        return f"border: 2px {border} {self.color}; box-sizing: border-box"
+
+
+def comparison_chart(normalized_closes: pd.DataFrame, styles: dict[str, SeriesStyle]) -> str:
     """Wykres porównawczy instrumentów przeskalowanych do 100 na początku okresu."""
     fig = go.Figure()
     for symbol in normalized_closes.columns:
-        series = normalized_closes[symbol].dropna()
+        series, style = normalized_closes[symbol].dropna(), styles[symbol]
         fig.add_trace(go.Scatter(
-            x=_wall_time(series.index), y=series, name=symbol, mode="lines", line={"color": colors[symbol], "width": 2},
+            x=_wall_time(series.index), y=series, name=symbol, mode="lines",
+            line={"color": style.color, "dash": style.dash, "width": 2},
             hovertemplate=f"{symbol}: %{{y:,.1f}}<extra></extra>",
         ))
     fig.add_hline(y=100, line={"color": AXIS, "width": 1})
