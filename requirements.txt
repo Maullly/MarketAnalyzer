@@ -1,3 +1,22 @@
+# Uruchomienie aplikacji (Windows, PowerShell, z katalogu głównego repozytorium).
+# Pełny opis konfiguracji: README.md, sekcja „Uruchomienie środowiska developerskiego”.
+#
+# Pierwsze uruchomienie:
+#   python -m venv .venv
+#   .venv\Scripts\activate
+#   python -m pip install -r requirements.txt
+#   utwórz plik .env z danymi dostępowymi do bazy (lista zmiennych w README.md)
+#   python web\manage.py migrate
+#
+# Każde kolejne uruchomienie:
+#   Start-Service postgresql-x64-18     (jeśli PostgreSQL nie działa; PowerShell jako administrator)
+#   .venv\Scripts\activate
+#   python web\manage.py runserver
+#   otwórz http://127.0.0.1:8000/ , serwer zatrzymuje Ctrl+C
+#
+# Pobranie najnowszych notowań bez przeglądarki:
+#   python -m collector fetch
+
 Django==6.1.3
 python-dotenv==1.2.4
 psycopg[binary]==3.3.9
