@@ -45,6 +45,9 @@
         }
         .nav a[aria-current="page"] { color: var(--text-primary); font-weight: 600; background: var(--page); }
         .toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+        /* Długi podtytuł zawija się w swojej kolumnie, zamiast spychać przyciski pod nagłówek. */
+        .page-head > :first-child { flex: 1 1 320px; min-width: 0; }
+        .page-head > form { flex: none; margin-bottom: 16px; }
         .button {
             display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 6px; font: inherit;
             font-size: 14px; cursor: pointer; border: 1px solid var(--accent); background: var(--accent); color: #ffffff;

@@ -4,7 +4,7 @@
 {% block title %}{{ instrument.label }} - MarketAnalyzer{% endblock %}
 
 {% block content %}
-<div class="toolbar">
+<div class="toolbar page-head">
     <div>
         <h1>{{ instrument.label }} <span class="muted">{{ instrument.symbol }}</span></h1>
         <p class="subtitle">
@@ -18,11 +18,62 @@
             <input type="hidden" name="symbol" value="{{ instrument.symbol }}">
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
             <button type="submit" class="button">Pobierz najnowsze dane</button>
-            <a class="button secondary" href="{% url 'dashboard:portfolio' %}?instrument={{ instrument.pk }}">Dodaj do portfela</a>
-            <a class="button secondary" href="{% url 'dashboard:alert_list' %}?instrument={{ instrument.pk }}">Dodaj alert</a>
+            <a class="button secondary" href="{% url 'dashboard:portfolio' %}?instrument={{ instrument.pk }}" data-dialog="position-dialog">Dodaj do portfela</a>
+            <a class="button secondary" href="{% url 'dashboard:alert_list' %}?instrument={{ instrument.pk }}" data-dialog="alert-dialog">Dodaj alert</a>
         </form>
     {% endif %}
 </div>
+
+{% if instrument.is_active %}
+    <dialog id="position-dialog" class="dialog">
+        <h2>Dodaj {{ instrument.label }} do portfela</h2>
+        <form method="post" action="{% url 'dashboard:position_add' %}" class="add-form">
+            {% csrf_token %}
+            <input type="hidden" name="instrument" value="{{ instrument.pk }}" id="id_instrument">
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <label>{{ position_form.quantity.label|capfirst }} {{ position_form.quantity }}</label>
+            <label>{{ position_form.price.label|capfirst }} (za sztukę, {{ instrument.currency }}) {{ position_form.price }}</label>
+            <label>{{ position_form.bought_on.label|capfirst }} {{ position_form.bought_on }}</label>
+            <div class="actions" style="justify-content: flex-start">
+                <button type="submit" class="button">Dodaj do portfela</button>
+                <button type="button" class="button secondary" data-close>Anuluj</button>
+            </div>
+        </form>
+        {% include "dashboard/_price_hint.html" %}
+    </dialog>
+
+    <dialog id="alert-dialog" class="dialog">
+        <h2>Alert dla {{ instrument.label }}</h2>
+        <form method="post" action="{% url 'dashboard:alert_add' %}" class="add-form">
+            {% csrf_token %}
+            <input type="hidden" name="instrument" value="{{ instrument.pk }}">
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <label>{{ alert_form.condition.label|capfirst }} {{ alert_form.condition }}</label>
+            <label>{{ alert_form.threshold.label|capfirst }} {{ alert_form.threshold }}</label>
+            <div class="actions" style="justify-content: flex-start">
+                <button type="submit" class="button">Dodaj alert</button>
+                <button type="button" class="button secondary" data-close>Anuluj</button>
+            </div>
+        </form>
+        <p class="subtitle" style="margin: 12px 0 0; font-size: 13px">
+            Cenę podajesz w {{ instrument.currency }}, a zmianę dzienną w procentach bez znaku, np. 5.
+        </p>
+    </dialog>
+
+    <script>
+        // Bez JavaScriptu link prowadzi do pełnej strony portfela albo alertów z wybranym instrumentem.
+        (function () {
+            document.querySelectorAll("[data-dialog]").forEach(function (link) {
+                var dialog = document.getElementById(link.dataset.dialog);
+                link.addEventListener("click", function (event) {
+                    event.preventDefault();
+                    dialog.showModal();
+                });
+                dialog.querySelector("[data-close]").addEventListener("click", function () { dialog.close(); });
+            });
+        })();
+    </script>
+{% endif %}
 
 <div class="filter-row">
     <nav class="filters" aria-label="Interwał notowań">

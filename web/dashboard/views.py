@@ -254,6 +254,8 @@ def instrument_detail(request, pk: int):
             DAILY: query(interval=DAILY, days=DEFAULT_PERIOD),
             HOURLY: query(interval=HOURLY, days=DEFAULT_HOURLY_PERIOD),
         },
+        "position_form": PositionForm(initial=_position_initial(str(instrument.pk))),
+        "alert_form": AlertForm(),
     }
     if not df.empty:
         axis = _time_axis(instrument, df.index, interval)
@@ -446,7 +448,7 @@ def alert_add(request):
         for errors in form.errors.values():
             for error in errors:
                 messages.error(request, error)
-    return redirect("dashboard:alert_list")
+    return _redirect_back(request, "dashboard:alert_list")
 
 
 @require_POST
@@ -550,7 +552,7 @@ def position_add(request):
         for errors in form.errors.values():
             for error in errors:
                 messages.error(request, error)
-    return redirect("dashboard:portfolio")
+    return _redirect_back(request, "dashboard:portfolio")
 
 
 @require_POST

@@ -1,0 +1,36 @@
+<p class="muted" id="price-hint" aria-live="polite" style="margin: 8px 0 0; font-size: 13px" hidden>
+    <span id="price-hint-text"></span>
+    <button type="button" class="button small secondary" id="price-hint-use" hidden>Wstaw tę cenę</button>
+</p>
+<script>
+    // Cena zakupu podpowiada się po wyborze instrumentu i daty, ale nie nadpisuje ceny wpisanej ręcznie.
+    (function () {
+        var instrument = document.getElementById("id_instrument"), day = document.getElementById("id_bought_on");
+        var price = document.getElementById("id_price"), hint = document.getElementById("price-hint");
+        var text = document.getElementById("price-hint-text"), use = document.getElementById("price-hint-use");
+        var url = "{% url 'dashboard:position_price' %}", suggested = price.value, seq = 0;
+
+        function sync() { use.hidden = !suggested || price.value === suggested; }
+        function update() {
+            if (!instrument.value || !day.value) { hint.hidden = true; return; }
+            var mine = ++seq;
+            fetch(url + "?instrument=" + encodeURIComponent(instrument.value) + "&date=" + encodeURIComponent(day.value))
+                .then(function (response) { return response.json(); })
+                .then(function (data) {
+                    if (mine !== seq) { return; }
+                    var manual = price.value !== "" && price.value !== suggested;
+                    suggested = data.price || "";
+                    if (!manual) { price.value = suggested; }
+                    text.textContent = data.note;
+                    hint.hidden = !data.note;
+                    sync();
+                })
+                .catch(function () { if (mine === seq) { hint.hidden = true; } });
+        }
+        instrument.addEventListener("change", update);
+        day.addEventListener("change", update);
+        price.addEventListener("input", sync);
+        use.addEventListener("click", function () { price.value = suggested; sync(); });
+        update();
+    })();
+</script>

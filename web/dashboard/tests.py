@@ -645,6 +645,32 @@ class AlertViewTests(TestCase):
         self.assertContains(response, "cena co najmniej 12,5 USD")
         self.assertEqual(response.context["alerts"][0].current, Decimal(11))
 
+    def test_instrument_page_adds_alert_and_purchase_and_returns(self):
+        """Okienka na stronie instrumentu mają ten instrument z ceną, a po dodaniu wracamy na tę stronę."""
+        page = reverse("dashboard:instrument_detail", args=[self.instrument.pk]) + "?interval=1h&days=14"
+        response = self.client.get(page)
+        self.assertContains(response, 'id="position-dialog"')
+        self.assertContains(response, 'id="alert-dialog"')
+        self.assertEqual(response.context["position_form"].initial["price"], "11")
+        alert = self.client.post(reverse("dashboard:alert_add"), {
+            "instrument": self.instrument.pk, "condition": "price_above", "threshold": "12", "next": page,
+        })
+        purchase = self.client.post(reverse("dashboard:position_add"), {
+            "instrument": self.instrument.pk, "quantity": "2", "price": "11",
+            "bought_on": timezone.localdate().isoformat(), "next": page,
+        })
+        self.assertRedirects(alert, page, fetch_redirect_response=False)
+        self.assertRedirects(purchase, page, fetch_redirect_response=False)
+        self.assertEqual((Alert.objects.count(), Position.objects.count()), (1, 1))
+
+    def test_foreign_next_is_ignored(self):
+        """Adres powrotu spoza aplikacji jest pomijany i dodanie wraca na listę alertów."""
+        response = self.client.post(reverse("dashboard:alert_add"), {
+            "instrument": self.instrument.pk, "condition": "price_above", "threshold": "12",
+            "next": "https://example.com/",
+        })
+        self.assertRedirects(response, reverse("dashboard:alert_list"), fetch_redirect_response=False)
+
     def test_non_positive_threshold_is_rejected(self):
         """Próg zero albo ujemny jest odrzucany z komunikatem."""
         response = self.client.post(
