@@ -2,4 +2,13 @@
     {% for period in periods %}
         <a href="?days={{ period }}{{ period_suffix }}"{% if period == days %} aria-current="true"{% endif %}>{{ period }} dni</a>
     {% endfor %}
+    <form method="get" class="period-custom{% if custom_period %} current{% endif %}">
+        {% for key, value in period_keep %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+        <label>inny:
+            <input type="number" name="days" min="{{ period_min }}" max="{{ period_max }}" step="1"
+                   value="{% if custom_period %}{{ days }}{% endif %}" placeholder="np. 50" aria-label="Własny okres w dniach">
+        </label>
+        <span>dni</span>
+        <button type="submit" class="button small secondary">Pokaż</button>
+    </form>
 </nav>

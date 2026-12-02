@@ -1,0 +1,15 @@
+{% if history_from %}
+    <div class="history-note" role="status">
+        <span>
+            Zapisane notowania{% if symbol %}{% else %} części instrumentów{% endif %} zaczynają się dopiero {{ history_from|date:"Y-m-d" }},
+            więc nie obejmują całych {{ days }} dni.
+        </span>
+        <form method="post" action="{% url 'dashboard:fetch_quotes' %}" class="inline" data-busy="Pobieranie historii…">
+            {% csrf_token %}
+            <input type="hidden" name="days" value="{{ days }}">
+            {% if symbol %}<input type="hidden" name="symbol" value="{{ symbol }}">{% endif %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="button small secondary">Pobierz historię z {{ days }} dni</button>
+        </form>
+    </div>
+{% endif %}

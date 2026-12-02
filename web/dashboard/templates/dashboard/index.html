@@ -22,6 +22,7 @@
 {% include "dashboard/_fetch_status.html" with show_history_link=True %}
 
 {% include "dashboard/_period_filter.html" %}
+{% include "dashboard/_history_note.html" %}
 
 {% if shown or hidden_from_view %}
     <div class="chips" aria-label="Instrumenty na przeglądzie">
@@ -105,7 +106,10 @@
 {% if rows %}
     <section class="card">
         <div class="toolbar">
-            <h2>Instrumenty</h2>
+            <div>
+                <h2>Instrumenty</h2>
+                <p class="subtitle" style="margin: 0">Zmiana w okresie, zmienność i maks. obsunięcie liczone z ostatnich {{ days }} dni.</p>
+            </div>
             <p class="export-links">
                 Pobierz tabelę:
                 <a href="{% url 'dashboard:export_summary' %}?days={{ days }}&amp;format=excel" download>CSV (Excel)</a>
@@ -151,7 +155,8 @@
 
     <div class="grid-2">
         <section class="card">
-            <h2>Porównanie wyników (pierwsze notowanie w okresie = 100)</h2>
+            <h2>Porównanie wyników z ostatnich {{ days }} dni</h2>
+            <p class="subtitle">Każda linia startuje od 100, więc 120 na końcu oznacza wzrost o 20% w tym okresie.</p>
             {{ comparison_chart|safe }}
         </section>
         {% if correlation_chart %}

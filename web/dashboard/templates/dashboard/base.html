@@ -150,6 +150,15 @@
             color: var(--text-primary); text-decoration: none; font-size: 14px;
         }
         .filters a[aria-current="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+        .period-custom { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-secondary); }
+        .period-custom input {
+            width: 76px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font: inherit;
+        }
+        .period-custom.current input { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+        .history-note {
+            display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: -4px 0 16px;
+            font-size: 14px; color: var(--text-secondary);
+        }
         .table-scroll { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
         th, td { padding: 8px 10px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; }

@@ -112,6 +112,32 @@ class DashboardViewTests(TestCase):
         response = self.client.get(reverse("dashboard:index"), {"days": "abc"})
         self.assertEqual(response.context["days"], 180)
 
+    def test_custom_period_within_range(self):
+        """Okres wpisany ręcznie z zakresu jest przyjmowany i oznaczony jako własny; spoza zakresu daje domyślny."""
+        response = self.client.get(reverse("dashboard:index"), {"days": "50"})
+        self.assertEqual((response.context["days"], response.context["custom_period"]), (50, True))
+        self.assertEqual(self.client.get(reverse("dashboard:index"), {"days": "5000"}).context["days"], 180)
+        url = reverse("dashboard:instrument_detail", args=[self.instruments[0].pk])
+        self.assertEqual(self.client.get(url, {"interval": "1h", "days": "200"}).context["days"], 200)
+        self.assertEqual(self.client.get(url, {"interval": "1h", "days": "1000"}).context["days"], 14)
+
+    def test_custom_period_form_keeps_view_settings(self):
+        """Formularz własnego okresu na stronie instrumentu zachowuje interwał i rodzaj wykresu."""
+        url = reverse("dashboard:instrument_detail", args=[self.instruments[0].pk])
+        keep = dict(self.client.get(url, {"chart": "line", "days": "90"}).context["period_keep"])
+        self.assertEqual(keep["chart"], "line")
+        self.assertNotIn("days", keep)
+
+    def test_short_history_offers_longer_fetch(self):
+        """Gdy notowania nie sięgają początku okresu, strona proponuje pobranie dłuższej historii."""
+        self.assertIsNone(self.client.get(reverse("dashboard:index"), {"days": "90"}).context.get("history_from"))
+        response = self.client.get(reverse("dashboard:index"), {"days": "365"})
+        self.assertEqual(response.context["history_from"], timezone.localdate() - datetime.timedelta(days=119))
+        self.assertContains(response, "Pobierz historię z 365 dni")
+        with mock.patch("dashboard.views.run_collector", return_value=RunResult(ok=True)) as run:
+            self.client.post(reverse("dashboard:fetch_quotes"), {"days": "365", "symbol": "AAA"})
+        run.assert_called_once_with("fetch", "--trigger", "web", "--symbol", "AAA", "--days", "365", "--interval", "1d")
+
     def test_instrument_detail_shows_stats_and_charts(self):
         """Strona instrumentu zawiera statystyki oraz wykres ceny ze średnimi i wykres wolumenu."""
         response = self.client.get(reverse("dashboard:instrument_detail", args=[self.instruments[0].pk]))
@@ -602,9 +628,9 @@ class HourlyViewTests(TestCase):
         self.assertContains(response, "?days=30&amp;interval=1h&amp;chart=candles")
         self.assertEqual(response.context["interval_urls"]["1d"], "?days=180&chart=candles&bb=1&vs=none")
 
-    def test_daily_period_is_not_accepted_for_hourly_view(self):
-        """Okres spoza listy okresów godzinowych daje okres domyślny."""
-        self.assertEqual(self.detail(self.crypto, interval="1h", days=180).context["days"], 14)
+    def test_hourly_period_beyond_yahoo_limit_is_not_accepted(self):
+        """Okres godzinowy dłuższy niż 730 dni (limit historii Yahoo) daje okres domyślny."""
+        self.assertEqual(self.detail(self.crypto, interval="1h", days=731).context["days"], 14)
 
     def test_hourly_detail_without_candles_shows_hint(self):
         """Instrument bez świec godzinowych pokazuje polecenie collectora z interwałem 1h."""

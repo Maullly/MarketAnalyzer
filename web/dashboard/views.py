@@ -1,6 +1,6 @@
 from datetime import date, datetime, timedelta
 from itertools import count
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from django.contrib import messages
 from django.db.models import Count, F, Max, OuterRef, Subquery
@@ -29,6 +29,11 @@ DAILY, HOURLY = "1d", "1h"
 # Okresy wykresów godzinowych w dniach; najdłuższy mieści się w historii pobieranej przez collector.
 HOURLY_PERIODS = [7, 14, 30, 60]
 DEFAULT_HOURLY_PERIOD = 14
+# Zakres okresu wpisanego ręcznie: dla świec godzinowych do limitu historii Yahoo (730 dni).
+PERIOD_RANGE = (7, 3650)
+HOURLY_PERIOD_RANGE = (1, 730)
+# Weekendy i święta sprawiają, że pierwsze notowanie wypada kilka dni po początku okresu.
+HISTORY_SLACK_DAYS = 7
 HIDDEN_SESSION_KEY = "hidden_instruments"
 MESSAGE_LEVELS = {"INFO": messages.SUCCESS, "WARNING": messages.WARNING, "ERROR": messages.ERROR}
 
@@ -52,13 +57,25 @@ def _interval(request) -> str:
     return HOURLY if request.GET.get("interval") == HOURLY else DAILY
 
 
+def _period_range(interval: str) -> tuple[int, int]:
+    return HOURLY_PERIOD_RANGE if interval == HOURLY else PERIOD_RANGE
+
+
 def _period(request, interval: str = DAILY) -> int:
-    periods, default = (HOURLY_PERIODS, DEFAULT_HOURLY_PERIOD) if interval == HOURLY else (PERIODS, DEFAULT_PERIOD)
+    """Zwraca okres w dniach z parametru `days`; wartość spoza dozwolonego zakresu daje okres domyślny."""
+    default = DEFAULT_HOURLY_PERIOD if interval == HOURLY else DEFAULT_PERIOD
+    low, high = _period_range(interval)
     try:
         days = int(request.GET.get("days", default))
     except ValueError:
         return default
-    return days if days in periods else default
+    return days if low <= days <= high else default
+
+
+def _history_from(first_day: date | None, days: int) -> date | None:
+    """Zwraca dzień pierwszego notowania, gdy zapisana historia jest wyraźnie krótsza niż okres, inaczej None."""
+    start = timezone.localdate() - timedelta(days=days - HISTORY_SLACK_DAYS)
+    return first_day if first_day is not None and first_day > start else None
 
 
 def _frame(instrument: Instrument, days: int, interval: str, currency: str | None = None):
@@ -148,13 +165,16 @@ def index(request):
     context = {
         **_fetch_status(),
         "days": days,
-        "periods": PERIODS,
         "rows": rows,
         "shown": [
             {"instrument": i, "color": colors.get(i.pk), **_deletion_counts(i)} for i in active if i.pk in selected
         ],
         "hidden_from_view": [i for i in active if i.pk not in selected],
+        **_period_controls(days, DAILY, []),
     }
+    firsts = [s.first_valid_index() for s in closes.values() if s.notna().any()]
+    if firsts:
+        context["history_from"] = _history_from(max(firsts).date(), days)
     if closes:
         name_colors = {row["name"]: row["color"] for row in rows}
         context["comparison_chart"] = charts.comparison_chart(analysis.normalized(closes), name_colors)
@@ -162,6 +182,14 @@ def index(request):
     if len(closes) > 1:
         context["correlation_chart"] = charts.correlation_chart(analysis.returns_correlation(closes))
     return render(request, "dashboard/index.html", context)
+
+
+def _period_controls(days: int, interval: str, keep: list[tuple[str, str]]) -> dict:
+    """Zwraca dane filtra okresu: przyciski, zakres pola własnego okresu i parametry adresu do zachowania."""
+    low, high = _period_range(interval)
+    periods = HOURLY_PERIODS if interval == HOURLY else PERIODS
+    return {"periods": periods, "period_min": low, "period_max": high, "period_keep": keep,
+            "custom_period": days not in periods}
 
 
 def _deletion_counts(instrument: Instrument) -> dict:
@@ -240,7 +268,7 @@ def instrument_detail(request, pk: int):
         # Wskaźniki liczone są na świecach, więc ich okresy podajemy w godzinach albo dniach.
         "unit": "godzin" if interval == HOURLY else "dni",
         "days": days,
-        "periods": HOURLY_PERIODS if interval == HOURLY else PERIODS,
+        **_period_controls(days, interval, parse_qsl(params(days=None))),
         "style": style,
         "bands": bands,
         "benchmarks": benchmarks,
@@ -258,6 +286,8 @@ def instrument_detail(request, pk: int):
         "alert_form": AlertForm(),
     }
     if not df.empty:
+        if interval == DAILY:
+            context["history_from"] = _history_from(df.index[0].date(), days)
         axis = _time_axis(instrument, df.index, interval)
         context.update(
             summary=analysis.summarize(df, analysis.bars_per_year(df, instrument.instrument_type)),
@@ -391,9 +421,15 @@ def instrument_search(request):
 
 @require_POST
 def fetch_quotes(request):
-    """Pobiera najnowsze notowania wszystkich aktywnych instrumentów albo jednego, gdy podano `symbol`."""
+    """Pobiera najnowsze notowania wszystkich aktywnych instrumentów albo jednego, gdy podano `symbol`.
+
+    Z parametrem `days` pobiera notowania dzienne z tylu ostatnich dni, np. żeby uzupełnić dłuższą historię.
+    """
     symbol = request.POST.get("symbol", "").strip()
+    days = request.POST.get("days", "")
     args = ["fetch", "--trigger", "web"] + (["--symbol", symbol] if symbol else [])
+    if days.isdecimal() and PERIOD_RANGE[0] <= int(days) <= PERIOD_RANGE[1]:
+        args += ["--days", days, "--interval", DAILY]
     _report(request, run_collector(*args))
     return _redirect_back(request, reverse("dashboard:index"))
 

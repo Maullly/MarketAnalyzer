@@ -82,6 +82,7 @@
     </nav>
     {% include "dashboard/_period_filter.html" %}
 </div>
+{% include "dashboard/_history_note.html" with symbol=instrument.symbol %}
 
 {% if summary %}
     <section class="stats" aria-label="Statystyki okresu">
