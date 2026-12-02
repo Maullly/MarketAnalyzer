@@ -1,6 +1,7 @@
 # MarketAnalyzer – dokumentacja projektu
 
 **Temat:** Pobieranie, przechowywanie i analiza danych rynków finansowych z wykorzystaniem języka Python
+
 **Repozytorium:** https://github.com/Maullly/MarketAnalyzer
 
 ## Spis treści
