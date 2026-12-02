@@ -1,8 +1,7 @@
 # MarketAnalyzer – dokumentacja projektu
 
 **Temat:** Pobieranie, przechowywanie i analiza danych rynków finansowych z wykorzystaniem języka Python
-**Repozytorium:** github.com/Maullly/MarketAnalyzer
-**Krótka wersja do prezentacji:** [w-skrocie.md](w-skrocie.md)
+**Repozytorium:** https://github.com/Maullly/MarketAnalyzer
 
 ## Spis treści
 
@@ -13,11 +12,13 @@
 5. [Baza danych](#5-baza-danych)
 6. [Analiza danych](#6-analiza-danych)
 7. [Aplikacja WWW](#7-aplikacja-www)
-8. [Struktura kodu](#8-struktura-kodu)
+8. [Struktura kodu](#8-struktura-kodu) – [mapa funkcji](#81-gdzie-co-znaleźć--najważniejsze-funkcje),
+   [jak działają kluczowe funkcje](#82-jak-działają-kluczowe-funkcje)
 9. [Testy](#9-testy)
 10. [Uruchomienie](#10-uruchomienie)
-11. [Ograniczenia](#11-ograniczenia)
-12. [Słowniczek](#12-słowniczek)
+11. [Decyzje projektowe](#11-decyzje-projektowe)
+12. [Ograniczenia](#12-ograniczenia)
+13. [Słowniczek](#13-słowniczek)
 
 ---
 
@@ -46,6 +47,35 @@ Aplikacja jest przeznaczona do uruchamiania lokalnie, na komputerze użytkownika
 | Pandas | obliczenia: stopy zwrotu, wskaźniki, statystyki |
 | Plotly | interaktywne wykresy w przeglądarce |
 | Harmonogram zadań Windows | automatyczne, codzienne pobieranie danych |
+
+### 1.1. Użyte biblioteki
+
+Biblioteki zewnętrzne (z `requirements.txt`, instalowane poleceniem `pip install -r requirements.txt`):
+
+| Biblioteka | Wersja | Do czego służy w projekcie | Gdzie |
+|---|---|---|---|
+| **Django** | 6.1.3 | framework WWW: adresy stron, widoki, szablony HTML, formularze; ORM, czyli praca z bazą przez klasy Pythona zamiast pisania SQL; migracje tworzące tabele; panel admina | `web/` |
+| **psycopg** (binary) | 3.3.9 | sterownik, przez który Django łączy się z PostgreSQL | konfiguracja w `web/marketanalyzer/settings.py` |
+| **requests** | 2.34.2 | wysyłanie zapytań HTTP do API Binance, Yahoo i NBP | `collector/providers/base.py` |
+| **pandas** | 3.1.1 | tabele danych (`DataFrame`) i obliczenia: stopy zwrotu, średnie kroczące, RSI, MACD, wstęgi Bollingera, korelacja, beta, portfel | `web/dashboard/analysis.py` |
+| **plotly** | 7.2.0 | interaktywne wykresy (świecowe, liniowe, słupkowe) generowane w Pythonie i wyświetlane w przeglądarce | `web/dashboard/charts.py` |
+| **python-dotenv** | 1.2.4 | wczytanie danych dostępowych do bazy z pliku `.env`, żeby hasło nie trafiło do kodu ani repozytorium | `web/marketanalyzer/settings.py` |
+
+Moduły z biblioteki standardowej Pythona (nie trzeba ich instalować):
+
+| Moduł | Do czego służy |
+|---|---|
+| `decimal` | dokładne liczby dziesiętne dla cen (bez błędów zaokrągleń liczb zmiennoprzecinkowych) |
+| `datetime`, `zoneinfo` | daty i godziny notowań, strefy czasowe giełd |
+| `dataclasses` | proste klasy na dane, np. świeca `Bar` |
+| `argparse` | polecenia collectora w konsoli (`add`, `fetch`, `list`, `search`) |
+| `logging` | log collectora (konsola i plik `logs/collector.log`) |
+| `subprocess` | uruchamianie collectora jako osobnego procesu po kliknięciu przycisku na stronie |
+| `json` | odczyt odpowiedzi wyszukiwarki uruchamianej przez stronę |
+| `unittest` (przez Django) | testy automatyczne |
+
+Po stronie przeglądarki biblioteka Plotly.js jest ładowana z serwera `cdn.plot.ly`
+w wersji zgodnej z pakietem `plotly`.
 
 ---
 
@@ -89,7 +119,7 @@ Wszystkie źródła są darmowe i nie wymagają klucza API ani rejestracji.
 | kursy walut | NBP – średnie kursy z tabeli A | – | `USD`, `EUR` |
 
 Pobierane są **świece OHLCV** – dla każdego dnia (albo godziny): cena otwarcia, maksimum,
-minimum, zamknięcia i wolumen. Opis pojęć i zapisu symboli jest w [słowniczku](#12-słowniczek).
+minimum, zamknięcia i wolumen. Opis pojęć i zapisu symboli jest w [słowniczku](#13-słowniczek).
 
 Yahoo Finance nie udostępnia historii polskich indeksów (WIG20, WIG), dlatego jako punkt odniesienia
 dla spółek z GPW służy fundusz **Beta ETF WIG20TR** (`ETFBW20TR.WA`), który odwzorowuje WIG20.
@@ -257,7 +287,9 @@ na punkty, a opisy są po polsku.
 
 Funkcje wspólne:
 
-- **okres analizy** – 30, 90, 180 albo 365 dni (dla świec godzinowych 7–60 dni),
+- **okres analizy** – przyciski 30, 90, 180 i 365 dni albo dowolna liczba dni wpisana ręcznie (7–3650,
+  dla świec godzinowych 1–730). Gdy zapisane notowania nie sięgają początku okresu, strona proponuje
+  przycisk pobrania dłuższej historii,
 - **waluta wyświetlania** – waluty notowań albo PLN, USD, EUR, przeliczane po kursach NBP,
 - **eksport do CSV** – wersja dla Excela (średnik, przecinek dziesiętny) i standardowa,
 - **komunikaty** o wyniku pobierania i wyzwolonych alertach.
@@ -293,6 +325,142 @@ Zasady podziału:
 - `collector/providers` nie zależy od Django – można go testować i używać osobno,
 - modele danych są tylko w aplikacji `market`; collector do nich zapisuje, a `dashboard` z nich czyta,
 - w `dashboard` obliczenia, wykresy i widoki są w osobnych plikach.
+
+### 8.1. Gdzie co znaleźć – najważniejsze funkcje
+
+Krótka mapa kodu: w którym pliku szukać danej rzeczy i co robią kluczowe funkcje.
+Każda funkcja ma w kodzie docstring z dokładnym opisem.
+
+**Pobieranie danych – `collector/`**
+
+| Plik | Funkcja / klasa | Co robi |
+|---|---|---|
+| `__main__.py` | `main`, `build_parser` | wejście programu: polecenia `add`, `fetch`, `list`, `search` |
+| | `cmd_fetch` | pobiera notowania wszystkich aktywnych instrumentów, kursy NBP, sprawdza alerty, zapisuje przebieg (`FetchRun`) |
+| `providers/base.py` | `Bar`, `IntradayBar` | wspólna świeca OHLCV (dzienna / godzinowa), niezależna od API |
+| | `Provider` | kontrakt dostawcy: `describe`, `daily_bars`, `hourly_bars` |
+| | `get_json` | zapytanie GET; każdy błąd zamienia na `ProviderError` |
+| `providers/binance.py` | `BinanceProvider` | świece krypto z Binance (stronicowanie po 1000) |
+| `providers/yahoo.py` | `YahooProvider` | akcje i indeksy z Yahoo, wyszukiwanie spółek |
+| `providers/nbp.py` | `NbpProvider.rates` | średnie kursy walut z NBP (zapytania po 90 dni) |
+| `service.py` | `add_instrument` | tworzy instrument na podstawie opisu z API |
+| | `resolve_start` | od kiedy pobierać: rok wstecz albo od ostatniego zapisanego dnia |
+| | `collect` | pobiera świece, odrzuca błędne, zapisuje (nadpisuje istniejące dni) |
+| | `check_alerts` | wyzwala alerty, których warunek jest spełniony |
+| | `collect_rates` | pobiera i zapisuje kursy NBP |
+| `search.py` | `search` | podpowiedzi do formularza dodania instrumentu |
+
+**Baza danych – `web/market/models.py`**
+
+| Model | Co przechowuje |
+|---|---|
+| `Instrument` | spółka / indeks / krypto; metody `latest_close`, `close_on`, `daily_change_pct` |
+| `Quote`, `IntradayQuote` | notowania dzienne i godzinowe (OHLCV) |
+| `FetchRun` | historia uruchomień pobierania i ich wynik |
+| `Alert` | warunek cenowy; `is_met`, `trigger`, `rearm` |
+| `Position` | zakup do portfela (ilość, cena, data) |
+| `ExchangeRate` | kurs waluty z NBP z danego dnia |
+
+**Obliczenia – `web/dashboard/analysis.py`**
+
+| Funkcja | Co robi |
+|---|---|
+| `quotes_frame`, `intraday_frame` | czyta notowania z bazy do tabeli Pandas i dolicza wskaźniki |
+| `with_indicators` | dopisuje stopę zwrotu, SMA 20/50, RSI, Bollingera, MACD |
+| `rsi`, `macd`, `bollinger_bands`, `max_drawdown` | pojedyncze wskaźniki |
+| `summarize` | statystyki okresu (zmiana, zmienność, maks. spadek…) → `Summary` |
+| `normalized`, `returns_correlation` | porównanie wyników (start = 100) i macierz korelacji |
+| `compare_with_benchmark`, `default_benchmark` | porównanie z indeksem, beta |
+| `in_currency`, `fx_factors` | przeliczanie cen na PLN / USD / EUR po kursach NBP |
+| `portfolio`, `portfolio_history` | portfel: wartość, zysk / strata, historia dzienna |
+
+**Wykresy – `web/dashboard/charts.py`**
+
+| Funkcja | Wykres |
+|---|---|
+| `price_chart` | świece albo linia + SMA + Bollinger |
+| `rsi_chart`, `macd_chart`, `volume_chart` | wskaźniki pod wykresem ceny |
+| `benchmark_chart`, `comparison_chart` | porównanie instrumentów (start = 100) |
+| `correlation_chart` | mapa cieplna korelacji |
+| `portfolio_chart` | wartość portfela na tle kosztu |
+
+**Strony – `web/dashboard/views.py`** (adresy w `urls.py`)
+
+| Widok | Adres | Strona |
+|---|---|---|
+| `index` | `/` | przegląd |
+| `instrument_detail` | `/instrument/<id>/` | analiza jednego instrumentu |
+| `instrument_list`, `instrument_add`, `instrument_search` | `/instruments/` | lista i dodawanie instrumentów |
+| `portfolio`, `position_add` | `/portfolio/` | portfel |
+| `alert_list`, `alert_add` | `/alerts/` | alerty |
+| `fetch_quotes` | `/fetch/` | przycisk „Pobierz” |
+| `export_quotes`, `export_summary`, `export_portfolio` | `…csv` | eksport CSV |
+
+**Pozostałe pliki `web/dashboard/`**
+
+| Plik | Co robi |
+|---|---|
+| `collector_runner.py` | `run_collector` uruchamia collector jako osobny proces i czyta jego log |
+| `exports.py` | budowanie tabel i plików CSV |
+| `forms.py` | formularze: instrument, alert, zakup (z walidacją) |
+| `context_processors.py` | waluta wyświetlania i liczba alertów na każdej stronie |
+| `templatetags/market_format.py` | formatowanie liczb w szablonach (cena, %, kwota) |
+| `templates/dashboard/` | szablony HTML stron |
+
+**Przykład – co się dzieje po kliknięciu „Pobierz”:**
+`views.fetch_quotes` → `collector_runner.run_collector` → proces `python -m collector fetch`
+→ `cmd_fetch` → `service.collect` → provider (Binance / Yahoo) → zapis `Quote` w bazie
+→ `service.check_alerts` → komunikaty wracają na stronę.
+
+**Przykład – otwarcie strony instrumentu:**
+`views.instrument_detail` → `analysis.quotes_frame` (dane + wskaźniki) → `analysis.summarize`
+→ `charts.price_chart`, `rsi_chart`, … → szablon `instrument_detail.html`.
+
+### 8.2. Jak działają kluczowe funkcje
+
+**Pobieranie (`collector/`)**
+
+| Funkcja | Jak działa |
+|---|---|
+| `cmd_fetch` | dla każdego aktywnego instrumentu wywołuje `collect` (świece dzienne i godzinowe), potem pobiera kursy NBP i sprawdza alerty; cały przebieg zapisuje w `FetchRun`. Błąd jednego instrumentu nie przerywa pobierania pozostałych |
+| `collect` | `resolve_start` → provider → odrzucenie niespójnych świec → zapis `bulk_create(update_conflicts=True)`, czyli w SQL `INSERT … ON CONFLICT DO UPDATE` (upsert): istniejący dzień jest nadpisywany, a nie dublowany. Gdy ponownie pobrana cena różni się od zapisanej o ponad 50%, uznaje to za split i pobiera całą historię od nowa (`_rescaled`) |
+| `resolve_start` | pierwszy raz rok wstecz (godzinowe – 60 dni), potem od ostatniego zapisanego dnia, który pobierany jest ponownie, bo mógł zostać zapisany w trakcie sesji |
+| providery | każdy ma te same metody `describe`, `daily_bars`, `hourly_bars` (kontrakt `Provider`), więc `collect` nie wie, z którego API korzysta. Binance pobiera stronami po 1000 świec (`_klines`), NBP okresami po 90 dni |
+| `Bar`, `is_consistent` | wspólna świeca OHLCV; `is_consistent` sprawdza te same warunki co ograniczenia w bazie |
+| `get_json` | jedno miejsce na zapytania HTTP: limit czasu 20 s, nagłówek User-Agent, każdy błąd sieci, HTTP albo JSON-a zamieniany na `ProviderError` |
+| `check_alerts` | dla oczekujących alertów bierze bieżącą cenę albo zmianę dzienną i wyzwala te, których warunek jest spełniony (`Alert.trigger`) |
+
+**Baza (`web/market/models.py`)**
+
+| Element | Jak działa |
+|---|---|
+| `Instrument.latest_close` | ostatnia cena: ze świecy godzinowej, a gdy jej nie ma – z dziennej |
+| `Instrument.close_on` | zamknięcie z danego dnia albo ostatniego wcześniejszego (podpowiedź ceny zakupu) |
+| `Quote`, `IntradayQuote` | wspólna klasa bazowa `OhlcvFields`; ceny jako `Decimal` z 8 miejscami po przecinku, bo kryptowaluty bywają warte ułamki centa |
+| `Alert` | `is_met` sprawdza warunek, `trigger` wyzwala, `rearm` przywraca do oczekiwania |
+
+**Analiza (`web/dashboard/analysis.py`)**
+
+| Funkcja | Jak działa |
+|---|---|
+| `quotes_frame` | czyta notowania do `DataFrame`, przelicza walutę i dolicza wskaźniki; pobiera 150 dni więcej niż okres wykresu (`WARMUP_DAYS`), żeby SMA 50 i inne wskaźniki miały wartość od pierwszego dnia |
+| `with_indicators` | stopa zwrotu `pct_change()`, SMA `rolling().mean()`, RSI, Bollinger, MACD |
+| `rsi` | średnia wzrostów do średniej spadków z 14 świec (wygładzanie Wildera), wzór 100 − 100 / (1 + RS) |
+| `macd` | EMA 12 − EMA 26; linia sygnału to EMA 9 z MACD, histogram to różnica obu |
+| `max_drawdown` | minimum z `close / close.cummax() − 1` |
+| `summarize` | zmiana dzienna, zwrot z okresu (ostatnia / pierwsza cena − 1), zmienność roczna, maks. obsunięcie, maksimum, minimum, średni wolumen, ostatni RSI |
+| `normalized`, `returns_correlation` | przeskalowanie cen tak, że pierwszy dzień = 100; korelacja zwrotów liczona tylko na wspólnych dniach, bo kryptowaluty mają notowania w weekendy, a akcje nie |
+| `compare_with_benchmark` | zwrot instrumentu i indeksu, beta = kowariancja zwrotów / wariancja zwrotów indeksu, korelacja |
+| `in_currency`, `fx_factors` | każda świeca mnożona przez kurs NBP z jej dnia; dzień bez tabeli NBP (weekend, święto) bierze ostatni wcześniejszy kurs |
+| `portfolio`, `portfolio_history` | wartość = ilość × ostatnia cena, koszt = ilość × cena zakupu, wynik = wartość − koszt; historia wartości dzień po dniu od pierwszego zakupu |
+
+**Strona (`web/dashboard/`)**
+
+| Funkcja | Jak działa |
+|---|---|
+| `price_chart` | wykres Plotly: świece albo linia, SMA 20 i 50, opcjonalnie wstęgi Bollingera; zwraca fragment HTML wstawiany do szablonu |
+| `instrument_detail` | obsługuje interwał (dzienne / godzinowe), okres, walutę i porównanie z indeksem |
+| `run_collector` | uruchamia `python -m collector` jako osobny proces (`subprocess.run`, limit 3 minuty), czyta jego log i zamienia linie na komunikaty. Argumenty przekazywane są listą, bez powłoki, więc tekst z formularza nie może wstrzyknąć polecenia |
 
 ---
 
@@ -338,7 +506,25 @@ powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 install
 
 ---
 
-## 11. Ograniczenia
+## 11. Decyzje projektowe
+
+| Decyzja | Uzasadnienie |
+|---|---|
+| collector jako osobny program | pobieranie może trwać długo i działa też bez strony (harmonogram o 23:00); błąd albo zawieszenie API nie blokuje serwera WWW |
+| Yahoo Finance dla akcji i indeksów | jedno API do akcji z USA i z GPW, notowań godzinowych i wyszukiwarki instrumentów |
+| wspólna świeca `Bar` | zmiana formatu jednego API wymaga poprawki tylko w jego providerze; nowe źródło danych to nowa klasa w `collector/providers/` i wpis w `PROVIDERS` |
+| PostgreSQL, także w testach | ograniczenia, upsert (`ON CONFLICT`) i typy dziesiętne działają w pełni, a testy sprawdzają tę samą bazę co aplikacja |
+| `Decimal` zamiast `float` | `float` ma błędy zaokrągleń (0,1 + 0,2 ≠ 0,3); do obliczeń w Pandas ceny zamieniane są na `float` |
+| ograniczenia w bazie i w collectorze | te same warunki poprawności sprawdzane są przed zapisem i przez samą bazę |
+| hasło do bazy w `.env` | plik nie trafia do repozytorium, wczytuje go python-dotenv w `settings.py` |
+| historia pobrań `FetchRun` | strona pokazuje ostatni przebieg i ostrzega, gdy pobieranie nie działało ponad 26 godzin |
+| wyłączony komputer o 23:00 | zadanie uruchamia się przy najbliższej okazji, a collector pobiera od ostatniego zapisanego dnia, więc dane nie giną |
+| usunięcie instrumentu | usuwa też jego notowania, alerty i pozycje (`on_delete=CASCADE`); strona wcześniej pokazuje, ile danych zniknie |
+| RSI, MACD i wolumen na osobnych wykresach | nigdy dwie osie Y na jednym wykresie; miary o innej skali to osobne wykresy albo wspólna baza 100 |
+
+---
+
+## 12. Ograniczenia
 
 - **Yahoo Finance to nieoficjalne API** – może zmienić format odpowiedzi, wtedy trzeba poprawić `yahoo.py`.
 - **Brak historii polskich indeksów w Yahoo** – zamiast WIG20 używany jest fundusz ETF.
@@ -349,7 +535,7 @@ powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 install
 
 ---
 
-## 12. Słowniczek
+## 13. Słowniczek
 
 ### Notowania
 
